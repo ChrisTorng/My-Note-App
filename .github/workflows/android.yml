@@ -3,11 +3,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: android-signed-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -20,27 +23,81 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
+      - name: Restore permanent private signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.MYNOTE_SIGNING_KEYSTORE_B64 }}
+          MYNOTE_SIGNING_PASSWORD: ${{ secrets.MYNOTE_SIGNING_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.MYNOTE_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$MYNOTE_SIGNING_PASSWORD" || ! "$EXPECTED_CERT" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Permanent signing is not configured. Run scripts/Initialize-Signing.ps1 once; no ephemeral APK will be published."
+            exit 1
+          fi
+          umask 077
+          KEY="$RUNNER_TEMP/mynote-signing.p12"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEY"
+          CERT=$(keytool -exportcert -alias mynote -keystore "$KEY" -storetype PKCS12 -storepass:env MYNOTE_SIGNING_PASSWORD | sha256sum | cut -d' ' -f1)
+          [[ "$CERT" == "${EXPECTED_CERT,,}" ]] || { echo "::error::Signing key does not match pinned certificate"; exit 1; }
+          echo "MYNOTE_SIGNING_KEYSTORE=$KEY" >> "$GITHUB_ENV"
+      - name: Build optimized signed release APK
+        env:
+          MYNOTE_SIGNING_PASSWORD: ${{ secrets.MYNOTE_SIGNING_PASSWORD }}
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Verify APK and signing continuity
+        env:
+          EXPECTED_CERT: ${{ vars.MYNOTE_SIGNING_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$SIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apk-signature.txt"
+          CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-signature.txt")
+          [[ "$CERT" == "${EXPECTED_CERT,,}" ]] || { echo "::error::APK signing certificate mismatch"; exit 1; }
+          VERSION=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle | head -n 1)
+          VERSION_CODE=$(sed -n 's/^[[:space:]]*versionCode \([0-9]*\).*/\1/p' app/build.gradle | head -n 1)
+          test -n "$VERSION"; test -n "$VERSION_CODE"
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          grep -F "package: name='tw.idv.christorng.mynoteapp' versionCode='$VERSION_CODE' versionName='$VERSION'" <<< "$BADGING"
+          mkdir -p dist
+          cp "$APK" "dist/My-Note-App-v$VERSION.apk"
+          printf '%s\n' "$CERT" > dist/SIGNING-CERT-SHA256.txt
+          printf '%s\n' "$VERSION_CODE" > dist/VERSION-CODE.txt
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          # Compare all permanent signed release anchors, even if the repository pin is accidentally changed.
+          TAGS=$(gh release list --limit 100 --json tagName --jq '.[].tagName')
+          while IFS= read -r tag; do
+            [[ "$tag" == *-signed ]] || continue
+            gh release download "$tag" --pattern SIGNING-CERT-SHA256.txt --output "$RUNNER_TEMP/previous-cert.txt" --clobber
+            [[ "$(tr -d '\r\n' < "$RUNNER_TEMP/previous-cert.txt")" == "$CERT" ]] || { echo "::error::Signing certificate changed since $tag"; exit 1; }
+            gh release download "$tag" --pattern VERSION-CODE.txt --output "$RUNNER_TEMP/previous-version.txt" --clobber
+            OLD=$(tr -d '\r\n' < "$RUNNER_TEMP/previous-version.txt")
+            [[ "$OLD" =~ ^[0-9]+$ ]] || exit 1
+            if [[ "$tag" != "v$VERSION-signed" && "$VERSION_CODE" -le "$OLD" ]]; then
+              echo "::error::versionCode must increase beyond $tag"; exit 1
+            fi
+          done <<< "$TAGS"
       - uses: actions/upload-artifact@v4
         with:
-          name: My-Note-App-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: My-Note-App-signed
+          path: dist/
+          if-no-files-found: error
           retention-days: 30
-
-      - name: Publish versioned development APK release
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-release]') }}
+      - name: Publish permanent-signed APK
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-release]'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle | head -n 1)
-          test -n "$VERSION"
-          TAG="v${VERSION}-dev"
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/My-Note-App-v${VERSION}-debug.apk"
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "My Note App ${TAG} (development)" --prerelease --notes "Development/debug APK. Not production signed; Android updates may require uninstalling earlier debug builds. On first login, enter your own MyNote Worker HTTPS URL. No private maintainer endpoint is bundled."
+          TAG="v$VERSION-signed"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; existing APK will not be overwritten."
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "My Note App $VERSION" --notes "Optimized APK with permanent private signing key. Future versions retain the same application ID and signing certificate. Older ephemeral debug installations require a one-time migration."
           fi
-          gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --clobber
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/mynote-signing.p12"

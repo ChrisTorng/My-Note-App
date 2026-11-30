@@ -7,12 +7,24 @@ android {
         applicationId 'tw.idv.christorng.mynoteapp'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode 3
+        versionName '0.3.0'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    signingConfigs {
+        release {
+            def keyPath = System.getenv('MYNOTE_SIGNING_KEYSTORE')
+            if (keyPath) {
+                storeFile file(keyPath)
+                storeType 'PKCS12'
+                storePassword System.getenv('MYNOTE_SIGNING_PASSWORD')
+                keyAlias 'mynote'
+                keyPassword System.getenv('MYNOTE_SIGNING_PASSWORD')
+            }
+        }
+    }
     buildTypes {
-        release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' }
+        release { signingConfig signingConfigs.release; minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' }
     }
 }
 // Runtime dependencies: none. Uses the Android SDK, SQLite, HttpURLConnection and Keystore only.

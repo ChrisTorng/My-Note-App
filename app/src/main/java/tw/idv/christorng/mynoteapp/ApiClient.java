@@ -63,9 +63,11 @@ final class ApiClient {
     int remoteVersion() { return prefs.getInt("remoteVersion", 0); }
     void setRemoteVersion(int version) { prefs.edit().putInt("remoteVersion", version).apply(); }
 
-    JSONObject login(String code, String name) throws Exception {
+    JSONObject login(String code, String name) throws Exception { return login(code, name, ""); }
+
+    JSONObject login(String code, String name, String recoveryId) throws Exception {
         JSONObject body = new JSONObject().put("code", code).put("name", name)
-                .put("knownDeviceId", deviceId());
+                .put("knownDeviceId", recoveryId.isEmpty()?deviceId():recoveryId);
         JSONObject result = request("/login", "POST", body);
         setDevice(result);
         setRemoteVersion(0);

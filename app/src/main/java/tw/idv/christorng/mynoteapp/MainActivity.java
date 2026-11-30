@@ -206,14 +206,19 @@ public final class MainActivity extends Activity {
         EditText code=new EditText(this);code.setSingleLine(true);
         code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         r.addView(code,new LinearLayout.LayoutParams(-1,-2));
+        EditText recovery=new EditText(this);recovery.setSingleLine(true);recovery.setHint("Optional: restore old device ID");
+        recovery.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        r.addView(recovery,new LinearLayout.LayoutParams(-1,-2));
         Button go=button("登入",()->{
             String access=code.getText().toString(), deviceName=name.getText().toString().trim();
+            String recoveryId=recovery.getText().toString().trim();
+            if(!recoveryId.isEmpty()&&!recoveryId.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) {toast("Invalid device ID");return;}
             if(access.isEmpty()) {toast("請輸入存取碼");return;}
             try { api.setOrigin(server.getText().toString()); }
             catch(Exception e) {toast("伺服器網址無效："+e.getMessage());return;}
             io.execute(()->{
                 try {
-                    api.login(access,deviceName.isEmpty()?"Android":deviceName);
+                    api.login(access,deviceName.isEmpty()?"Android":deviceName,recoveryId);
                     runOnUiThread(()->{code.setText("");openInitial();ui.removeCallbacks(poll);ui.post(poll);});
                 }catch(Exception e) {runOnUiThread(()->toast("登入失敗："+e.getMessage()));}
             });

@@ -52,3 +52,7 @@
 - 工作階段使用 Android Keystore 保護；伺服器仍依原站設計保存明文筆記，本 App 不新增端對端加密。
 - 遇到伺服器拒絕更新、版本衝突或離線時，未同步的本機變更不會因為拉取遠端資料而直接覆蓋；應先處理同步錯誤，勿清除 App 資料。
 - 效能與記憶體必須以實機 `adb shell dumpsys meminfo tw.idv.christorng.mynoteapp` 比對 PSS / RSS / 啟動時間；**尚無測得的 MB 數據**。
+
+
+## Permanent signing (v0.3.0+)
+Run `scripts/Initialize-Signing.ps1` once on Windows with JDK 17 and authenticated GitHub CLI. It creates a private PKCS12 key under `%LOCALAPPDATA%\MyNoteSigning`, stores encrypted GitHub Actions secrets, pins the public certificate SHA-256, and dispatches a signed build. Back up the keystore and password separately. Never regenerate or publish the private key. CI rejects missing signing credentials, certificate mismatches and non-increasing release versionCode. Signed releases are immutable by this workflow. The older ephemeral debug APKs cannot be updated in-place without their original private keys. Before uninstalling, sync notes and optionally recover the old device ID with `adb shell run-as tw.idv.christorng.mynoteapp cat shared_prefs/account.xml` (debug builds only; do not share the full output). Enter only the `deviceId` into the new login's optional recovery field to retain ownership of synced notes. The old Android Keystore session cannot survive uninstall. New signed versions keep data on normal in-place updates.
