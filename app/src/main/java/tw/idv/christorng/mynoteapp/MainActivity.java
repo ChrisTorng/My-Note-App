@@ -11,6 +11,9 @@ import android.content.pm.ShortcutManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
+import android.graphics.drawable.GradientDrawable;
+import android.content.res.Configuration;
+import android.text.TextUtils;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -52,7 +55,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Fully native screens; no WebView, Compose, AndroidX or third-party libraries. */
 public final class MainActivity extends Activity {
-    private static final int NAVY=Color.rgb(28,84,140), PAPER=Color.rgb(247,249,252), MUTED=Color.rgb(100,116,132);
+    private int NAVY,PAPER,MUTED,BG,INK,LINE,TINT,DANGER;
+    private LinearLayout homeRoot,newHost,editorPanel,categoryNav;
+    private TextView currentCount,archiveCount,deviceLabel;
+    private boolean searchOpen,inlineEditor;
+    private String inlineId;
+    private int savedPosition,savedOffset;
+    private void colors(){
+        boolean dark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        BG=Color.parseColor(dark?"#10151c":"#f5f7fa"); PAPER=Color.parseColor(dark?"#1b2531":"#ffffff");
+        INK=Color.parseColor(dark?"#e9eff6":"#202833"); MUTED=Color.parseColor(dark?"#a6b2c0":"#687585");
+        LINE=Color.parseColor(dark?"#364453":"#e0e5ec"); NAVY=Color.parseColor(dark?"#91c4ff":"#2768aa");
+        TINT=Color.parseColor(dark?"#233d59":"#eaf3fe"); DANGER=Color.parseColor(dark?"#fd9292":"#ae3b3b");
+    }
+    private GradientDrawable surface(int color,int stroke,int radius){GradientDrawable x=new GradientDrawable();x.setColor(color);x.setCornerRadius(dp(radius));if(stroke!=0)x.setStroke(dp(1),stroke);return x;}
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final AtomicBoolean syncing=new AtomicBoolean(false);
@@ -81,6 +97,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        colors();
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if(Build.VERSION.SDK_INT>=35) getWindow().setNavigationBarContrastEnforced(false);
         db=new LocalDb(this);
@@ -93,7 +110,7 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if(isQuickIntent(intent)) {
-            finishEditing();
+            finishEditing();homeShowing=false;
             quickRequested=true;
             if(api.hasSession()) showEditor(null);
             else showLogin();
@@ -121,7 +138,8 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
     @Override public void onBackPressed() {
-        if(!homeShowing && activeNote!=null) { finishEditing();showHome();return; }
+        if(activeNote!=null) { closeEditor();return; }
+        if(searchOpen&&homeShowing){searchOpen=false;search="";showHome();return;}
         super.onBackPressed();
     }
 
@@ -135,16 +153,17 @@ public final class MainActivity extends Activity {
     private void pad(View v,int horizontal,int vertical) {v.setPadding(dp(horizontal),dp(vertical),dp(horizontal),dp(vertical));}
     private Button button(String text,Runnable onClick) {
         Button b=new Button(this);b.setText(text);b.setTextSize(12);
-        b.setAllCaps(false);b.setMinHeight(dp(42));
+        b.setAllCaps(false);b.setMinHeight(dp(32));b.setMinimumHeight(dp(32));b.setMinWidth(0);b.setMinimumWidth(0);
+        b.setPadding(dp(8),dp(3),dp(8),dp(3));b.setTextColor(INK);b.setBackground(surface(PAPER,LINE,8));
         if(onClick!=null)b.setOnClickListener(v->onClick.run());
         return b;
     }
     private TextView text(String value,int size,boolean bold) {
-        TextView t=new TextView(this);t.setText(value);t.setTextColor(Color.rgb(30,43,60));t.setTextSize(size);
+        TextView t=new TextView(this);t.setText(value);t.setTextColor(INK);t.setTextSize(size);
         if(bold)t.setTypeface(null,Typeface.BOLD);return t;
     }
     private LinearLayout root() {
-        LinearLayout r=column();r.setBackgroundColor(PAPER);r.setFitsSystemWindows(true);pad(r,12,8);
+        LinearLayout r=column();r.setBackgroundColor(BG);r.setFitsSystemWindows(true);pad(r,8,4);
         setContentView(r);return r;
     }
     private void banner(LinearLayout r,String title,Button action) {
@@ -154,6 +173,10 @@ public final class MainActivity extends Activity {
         if(action!=null)line.addView(action,wrap());
         r.addView(line,new LinearLayout.LayoutParams(-1,-2));
     }
+    private TextView iconButton(String glyph,String label,Runnable action){
+        TextView v=text(glyph,19,false);v.setGravity(Gravity.CENTER);v.setContentDescription(label);v.setBackground(surface(PAPER,LINE,6));v.setOnClickListener(w->action.run());if(Build.VERSION.SDK_INT>=26)v.setTooltipText(label);return v;
+    }
+    private void addIcon(LinearLayout r,String glyph,String label,Runnable action){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(30),dp(32));p.leftMargin=dp(3);r.addView(iconButton(glyph,label,action),p);}
     private void message(String s) {
         if(statusView!=null)statusView.setText(s);
     }
@@ -164,7 +187,7 @@ public final class MainActivity extends Activity {
         requestSync();
     }
     private void showLogin() {
-        homeShowing=false;activeNote=null;noteInput=null;
+        homeShowing=false;activeNote=null;noteInput=null;inlineId=null;inlineEditor=false;
         LinearLayout r=root();
         banner(r,"My Note App",null);
         TextView help=text("登入既有 MyNote 帳號。筆記將繼續儲存在原本的 Cloudflare 後端。",14,false);
@@ -200,82 +223,122 @@ public final class MainActivity extends Activity {
         r.addView(statusView);
     }
 
+    private void rememberScroll(){
+        if(listView!=null){savedPosition=listView.getFirstVisiblePosition();View v=listView.getChildAt(0);savedOffset=v==null?0:v.getTop();}
+    }
+    private void closeEditor(){
+        boolean wasInline=inlineEditor;
+        if(wasInline)rememberScroll();
+        if(noteInput!=null)((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(noteInput.getWindowToken(),0);
+        finishEditing();quickRequested=false;
+        showHome();
+        if(wasInline&&listView!=null)listView.setSelectionFromTop(savedPosition,savedOffset);
+    }
     private void showHome() {
-        homeShowing=true;activeNote=null;noteInput=null;statusView=null;
-        LinearLayout r=root();
-        Button add=button("＋ 新增",()->showEditor(null));
-        banner(r,"My Note App",add);
+        if(activeNote!=null)finishEditing();
+        homeShowing=true;quickRequested=false;inlineEditor=false;inlineId=null;editorPanel=null;noteInput=null;
+        LinearLayout r=root();homeRoot=r;
+        LinearLayout header=row();
+        TextView brand=text("MyNote",16,true);header.addView(brand,wrap());
+        statusView=text("",10,false);statusView.setTextColor(MUTED);statusView.setSingleLine(true);statusView.setEllipsize(TextUtils.TruncateAt.END);pad(statusView,6,0);header.addView(statusView,weight());
+        Button app=button("App",null);app.setOnClickListener(v->showMenu(app));header.addView(app,wrap());
+        deviceLabel=text(api.deviceName(),12,false);pad(deviceLabel,8,5);deviceLabel.setTextColor(NAVY);deviceLabel.setOnClickListener(v->renameDevice());header.addView(deviceLabel,wrap());
+        Button signOut=button("Sign out",()->new AlertDialog.Builder(this).setMessage("Sign out? Unsynced notes stay on this device.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(a,b)->{api.clearSession();showLogin();}).show());header.addView(signOut,wrap());
+        r.addView(header,new LinearLayout.LayoutParams(-1,dp(42)));
+        LinearLayout catHeader=row();TextView catLabel=text("CATEGORIES",11,true);catLabel.setTextColor(MUTED);catHeader.addView(catLabel,weight());
+        addIcon(catHeader,"✎","Rename category",this::renameCategory);addIcon(catHeader,"×","Delete category",this::deleteCategory);
+        r.addView(catHeader);
+        HorizontalScrollView strip=new HorizontalScrollView(this);strip.setHorizontalScrollBarEnabled(false);categoryNav=row();
+        strip.addView(categoryNav);r.addView(strip,new LinearLayout.LayoutParams(-1,dp(37)));
+        Button add=button("＋ New note",()->showEditor(null));add.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);add.setTextColor(NAVY);
+        r.addView(add,new LinearLayout.LayoutParams(-1,dp(34)));
         LinearLayout tabs=row();
-        Button current=button("Current",()->{archived=false;showHome();});
-        Button archive=button("Archive",()->{archived=true;showHome();});
-        current.setEnabled(archived);archive.setEnabled(!archived);
-        tabs.addView(current,weight());tabs.addView(archive,weight());
-        Button more=button("⋮",()->{});more.setOnClickListener(v->showMenu(more));
-        tabs.addView(more,wrap());
-        r.addView(tabs);
-        EditText filter=new EditText(this);filter.setSingleLine(true);filter.setTextSize(14);
-        filter.setHint("搜尋筆記內容、裝置、分類");
-        filter.setText(search);filter.setSelection(filter.length());
-        r.addView(filter,new LinearLayout.LayoutParams(-1,-2));
-        HorizontalScrollView strip=new HorizontalScrollView(this);strip.setHorizontalScrollBarEnabled(false);
-        LinearLayout nav=row();nav.setPadding(0,dp(2),0,dp(3));
-        List<LocalDb.Category> cats=db.categories();
-        for(LocalDb.Category c:cats) {
-            Button cat=button(c.name,()->{category=c.id;showHome();});
-            cat.setEnabled(!category.equals(c.id));nav.addView(cat,wrap());
-        }
-        Button create=button("＋",this::addCategory);nav.addView(create,wrap());
-        strip.addView(nav);r.addView(strip,new LinearLayout.LayoutParams(-1,-2));
-        statusView=text("本機筆記已載入",11,false);statusView.setTextColor(MUTED);pad(statusView,2,4);r.addView(statusView);
-        listView=new ListView(this);listView.setDividerHeight(dp(1));listView.setCacheColorHint(Color.TRANSPARENT);
+        currentCount=text("",13,false);archiveCount=text("",13,false);
+        for(TextView t:new TextView[]{currentCount,archiveCount}){pad(t,9,6);tabs.addView(t,wrap());}
+        currentCount.setOnClickListener(v->{archived=false;showHome();});
+        archiveCount.setOnClickListener(v->{archived=true;showHome();});
+        tabs.addView(new View(this),weight());
+        final EditText filter=new EditText(this);filter.setSingleLine(true);filter.setTextSize(14);filter.setTextColor(INK);filter.setHintTextColor(MUTED);filter.setHint("Search text or date");filter.setBackground(surface(PAPER,LINE,8));pad(filter,9,4);
+        filter.setText(search);filter.setSelection(filter.length());filter.setVisibility(searchOpen||!search.isEmpty()?View.VISIBLE:View.GONE);
+        addIcon(tabs,"⌕","Search",()->{searchOpen=filter.getVisibility()!=View.VISIBLE;filter.setVisibility(searchOpen?View.VISIBLE:View.GONE);if(searchOpen){filter.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(filter,InputMethodManager.SHOW_IMPLICIT);}else{filter.setText("");((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(filter.getWindowToken(),0);}});
+        r.addView(tabs);r.addView(filter,new LinearLayout.LayoutParams(-1,dp(36)));
+        newHost=column();r.addView(newHost,new LinearLayout.LayoutParams(-1,-2));
+        listView=new ListView(this);listView.setDivider(new android.graphics.drawable.ColorDrawable(BG));listView.setDividerHeight(dp(4));listView.setCacheColorHint(Color.TRANSPARENT);listView.setItemsCanFocus(true);
         listAdapter=new BaseAdapter() {
             @Override public int getCount(){return list.size();}
             @Override public Object getItem(int position){return list.get(position);}
             @Override public long getItemId(int position){return position;}
+            @Override public int getViewTypeCount(){return 2;}
+            @Override public int getItemViewType(int p){return inlineId!=null&&inlineId.equals(list.get(p).id)?1:0;}
             @Override public View getView(int position,View convertView,ViewGroup parent){
                 LocalDb.Note n=list.get(position);
+                if(getItemViewType(position)==1&&editorPanel!=null)return editorPanel;
                 LinearLayout cell;
-                TextView preview,info;
-                if(convertView instanceof LinearLayout) {
-                    cell=(LinearLayout)convertView;
-                    preview=(TextView)cell.getChildAt(0);info=(TextView)cell.getChildAt(1);
+                TextView title,excerpt,device,dates,lock,copy,archive,delete;
+                if(convertView instanceof LinearLayout && convertView.getTag() instanceof TextView[]) {
+                    cell=(LinearLayout)convertView;TextView[] views=(TextView[])cell.getTag();title=views[0];excerpt=views[1];device=views[2];dates=views[3];lock=views[4];copy=views[5];archive=views[6];delete=views[7];
                 } else {
-                    cell=column();pad(cell,9,8);cell.setBackgroundColor(Color.WHITE);
-                    preview=text("",15,false);preview.setMaxLines(2);preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    info=text("",11,false);info.setTextColor(MUTED);pad(info,0,4);
-                    cell.addView(preview,new LinearLayout.LayoutParams(-1,-2));cell.addView(info,new LinearLayout.LayoutParams(-1,-2));
+                    cell=column();pad(cell,8,5);cell.setBackground(surface(PAPER,LINE,9));
+                    title=text("",14,true);excerpt=text("",12,false);excerpt.setTextColor(MUTED);
+                    for(TextView t:new TextView[]{title,excerpt}){t.setEllipsize(TextUtils.TruncateAt.END);t.setLinkTextColor(NAVY);cell.addView(t,new LinearLayout.LayoutParams(-1,-2));}
+                    LinearLayout footer=row();device=text("",10,false);device.setTextColor(NAVY);device.setSingleLine(true);device.setEllipsize(TextUtils.TruncateAt.END);footer.addView(device,weight());
+                    dates=text("",10,false);dates.setTextColor(MUTED);dates.setSingleLine(true);footer.addView(dates,wrap());
+                    lock=text("▣",12,false);lock.setContentDescription("Read only");lock.setTextColor(MUTED);pad(lock,3,0);footer.addView(lock,wrap());
+                    copy=iconButton("▢","Copy entire note",()->{});archive=iconButton("▣","Archive",()->{});delete=iconButton("×","Delete note",()->{});delete.setTextColor(DANGER);
+                    for(TextView t:new TextView[]{copy,archive,delete}){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(30),dp(32));p.leftMargin=dp(3);footer.addView(t,p);}
+                    cell.addView(footer);cell.setTag(new TextView[]{title,excerpt,device,dates,lock,copy,archive,delete});
                 }
-                preview.setText(n.content);
-                info.setText(n.originDeviceName+"  ·  "+timestamp(n.createdAt)
-                        +(sameMinute(n.createdAt,n.updatedAt)?"":"  · E "+timestamp(n.updatedAt))
-                        +(n.originDeviceId.equals(api.deviceId())?"":"  · 唯讀"));
+                String[] parts=n.content.split("\\r?\\n",2);String extra=parts.length>1?parts[1].replaceAll("[\\r\\n]+"," ").trim():"";
+                title.setMaxLines(extra.isEmpty()?2:1);title.setText(parts[0]);Linkify.addLinks(title,Linkify.WEB_URLS);title.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+                excerpt.setMaxLines(1);excerpt.setText(extra);excerpt.setVisibility(extra.isEmpty()?View.GONE:View.VISIBLE);Linkify.addLinks(excerpt,Linkify.WEB_URLS);excerpt.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+                for(TextView t:new TextView[]{title,excerpt}){t.setFocusable(false);t.setOnClickListener(v->showEditor(n));}
+                boolean owned=n.originDeviceId.equals(api.deviceId());device.setText(n.originDeviceName);dates.setText(compactDates(n));lock.setVisibility(owned?View.GONE:View.VISIBLE);delete.setVisibility(View.VISIBLE);
+                copy.setOnClickListener(v->copy(n.content));archive.setText(n.archivedAt==null?"▣":"↶");archive.setContentDescription(n.archivedAt==null?"Archive note":"Restore note");
+                archive.setOnClickListener(v->{if(activeNote!=null)finishEditing();db.archive(n.id,n.archivedAt==null);requestSync();refreshList();});
+                delete.setOnClickListener(v->confirmDelete(n));cell.setOnClickListener(v->showEditor(n));
                 return cell;
             }
         };
-        listView.setAdapter(listAdapter);
-        listView.setOnItemClickListener((parent,v,position,id)->showEditor(list.get(position)));
-        listView.setOnItemLongClickListener((parent,v,position,id)->{noteActions(list.get(position));return true;});
+        listView.setAdapter(listAdapter);listView.setOnItemClickListener((p,v,pos,id)->showEditor(list.get(pos)));listView.setOnItemLongClickListener((p,v,pos,id)->{noteActions(list.get(pos));return true;});
         r.addView(listView,weightHeight());
         filter.addTextChangedListener(new TextWatcher(){
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            @Override public void onTextChanged(CharSequence s,int start,int before,int count){search=s.toString();refreshList();}
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count){search=s.toString();if(activeNote!=null){finishEditing();newHost.removeAllViews();}refreshList();}
             @Override public void afterTextChanged(Editable e){}
         });
         refreshList();
     }
     private void refreshList() {
-        if(listAdapter==null||!homeShowing)return;
+        if(listAdapter==null||!homeShowing||activeNote!=null)return;
         list=db.list(archived,category,search);
         listAdapter.notifyDataSetChanged();
-        message(list.size()+" 筆  ·  "+(archived?"封存":"目前")+"  ·  "+api.deviceName());
+        int[] totals=db.counts(category,search);currentCount.setText("Current "+totals[0]);archiveCount.setText("Archive "+totals[1]);
+        currentCount.setBackground(surface(archived?BG:TINT,archived?0:LINE,8));currentCount.setTextColor(archived?INK:NAVY);
+        archiveCount.setBackground(surface(archived?TINT:BG,archived?LINE:0,8));archiveCount.setTextColor(archived?NAVY:INK);
+        int x=((HorizontalScrollView)categoryNav.getParent()).getScrollX();categoryNav.removeAllViews();
+        for(LocalDb.Category c:db.categories()){
+            Button chip=button(c.name+"  "+db.currentCount(c.id),()->{category=c.id;showHome();});boolean selected=category.equals(c.id);chip.setBackground(surface(selected?TINT:PAPER,selected?NAVY:LINE,8));chip.setTextColor(selected?NAVY:INK);
+            LinearLayout.LayoutParams p=wrap();p.rightMargin=dp(5);categoryNav.addView(chip,p);
+        }
+        categoryNav.addView(button("＋",this::addCategory),wrap());categoryNav.post(()->((HorizontalScrollView)categoryNav.getParent()).scrollTo(x,0));
+        message("Synced / Local");
     }
     private static boolean sameMinute(long a,long b){return a/60000==b/60000;}
-    private static String timestamp(long epoch) {
-        return new SimpleDateFormat("MM/dd (E) HH:mm",Locale.TAIWAN).format(new Date(epoch));
+    private static String datePart(long epoch,boolean date){
+        Date v=new Date(epoch);String day=new SimpleDateFormat("yyyy",Locale.US).format(v);String year=new SimpleDateFormat("yyyy",Locale.US).format(new Date());
+        java.util.Calendar cal=java.util.Calendar.getInstance();cal.setTime(v);
+        String stamp=new SimpleDateFormat(day.equals(year)?"M/d":"yyyy/M/d",Locale.US).format(v)+" "+(cal.get(java.util.Calendar.DAY_OF_WEEK)-1)+" ";
+        return (date?stamp:"")+new SimpleDateFormat("H:mm",Locale.US).format(v);
     }
+    private static boolean sameDay(long a,long b){return new SimpleDateFormat("yyyyMMdd",Locale.US).format(new Date(a)).equals(new SimpleDateFormat("yyyyMMdd",Locale.US).format(new Date(b)));}
+    private static String compactDates(LocalDb.Note n){return sameMinute(n.createdAt,n.updatedAt)?datePart(n.createdAt,true)+" Created":datePart(n.createdAt,true)+" C "+datePart(n.updatedAt,!sameDay(n.createdAt,n.updatedAt))+" E";}
+    private static String timestamp(long epoch){return datePart(epoch,true);}
 
     private void showEditor(LocalDb.Note existing) {
-        homeShowing=false;
+        if(activeNote!=null)finishEditing();
+        inlineEditor=homeShowing&&!quickRequested;
+        if(inlineEditor){rememberScroll();newHost.removeAllViews();}
+        homeShowing=inlineEditor;
         sessionEditTime=System.currentTimeMillis();
         if(existing==null) {
             LocalDb.Note n=new LocalDb.Note();
@@ -286,12 +349,12 @@ public final class MainActivity extends Activity {
         }else activeNote=existing;
         editorReadOnly=!activeNote.originDeviceId.equals(api.deviceId());
         lastSavedText=activeNote.content;
-        LinearLayout r=root();
+        LinearLayout r=inlineEditor?column():root();
+        if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;}
         LinearLayout heading=row();
-        Button back=button("‹ 返回",()->{finishEditing();showHome();});heading.addView(back,wrap());
-        TextView title=text(existing==null?"新增筆記":(editorReadOnly?"檢視筆記":"編輯筆記"),17,true);
+        TextView title=text(existing==null?"New note":compactDates(activeNote),11,false);
         title.setGravity(Gravity.CENTER_VERTICAL);title.setTextColor(NAVY);heading.addView(title,weight());
-        Button copy=button("複製",()->copy(noteInput!=null?noteInput.getText().toString():activeNote.content));heading.addView(copy,wrap());
+        addIcon(heading,"▢","Copy entire note",()->copy(noteInput!=null?noteInput.getText().toString():activeNote.content));
         r.addView(heading);
         List<LocalDb.Category> cats=db.categories();
         if(!editorReadOnly) {
@@ -309,22 +372,22 @@ public final class MainActivity extends Activity {
             });
             r.addView(categorySpinner,new LinearLayout.LayoutParams(-1,-2));
         } else {
-            TextView readOnlyLabel=text("此筆記由其他裝置建立，本文只能讀取；仍可封存或複製。",12,false);
+            TextView readOnlyLabel=text("Read only · "+activeNote.originDeviceName,11,false);
             pad(readOnlyLabel,1,12);r.addView(readOnlyLabel);
         }
         if(editorReadOnly) {
             ScrollView sc=new ScrollView(this);
             TextView read=text(activeNote.content,17,false);
-            read.setAutoLinkMask(Linkify.WEB_URLS);read.setLinksClickable(true);
-            pad(read,7,12);sc.addView(read);r.addView(sc,weightHeight());
+            read.setAutoLinkMask(Linkify.WEB_URLS);read.setLinksClickable(true);read.setTextIsSelectable(true);read.setLinkTextColor(NAVY);
+            pad(read,7,12);sc.addView(read);r.addView(sc,inlineEditor?new LinearLayout.LayoutParams(-1,dp(180)):weightHeight());
         } else {
             noteInput=new EditText(this);
             noteInput.setGravity(Gravity.TOP|Gravity.START);
-            noteInput.setTextSize(17);noteInput.setBackgroundColor(Color.WHITE);pad(noteInput,10,12);
-            noteInput.setHint("立即輸入筆記…");
+            noteInput.setTextSize(16);noteInput.setTextColor(INK);noteInput.setHintTextColor(MUTED);noteInput.setBackgroundColor(PAPER);pad(noteInput,3,8);
+            noteInput.setHint("Type here…");
             noteInput.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             noteInput.setText(activeNote.content);noteInput.setSelection(noteInput.length());
-            r.addView(noteInput,weightHeight());
+            r.addView(noteInput,inlineEditor?new LinearLayout.LayoutParams(-1,dp(180)):weightHeight());
             noteInput.addTextChangedListener(new TextWatcher(){
                 @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 @Override public void onTextChanged(CharSequence s,int start,int before,int count){scheduleSave();}
@@ -340,17 +403,24 @@ public final class MainActivity extends Activity {
             }
         }
         LinearLayout bottom=row();
-        if(!editorReadOnly)bottom.addView(button("儲存",()->{saveEditor(false);requestSync();toast("已儲存本機");}),wrap());
+        TextView editorStatus=text("Saved locally",10,false);editorStatus.setTextColor(MUTED);bottom.addView(editorStatus,weight());
         if(existing!=null) {
-            bottom.addView(button(existing.archivedAt==null?"封存":"還原",()->{
+            addIcon(bottom,existing.archivedAt==null?"▣":"↶",existing.archivedAt==null?"Archive note":"Restore note",()->{
                 saveEditor(false);
                 db.archive(activeNote.id,activeNote.archivedAt==null);
-                requestSync();finishEditing();showHome();
-            }),wrap());
-            if(!editorReadOnly)bottom.addView(button("刪除",()->confirmDelete(activeNote)),wrap());
+                requestSync();closeEditor();
+            });
+            addIcon(bottom,"×","Delete note",()->confirmDelete(activeNote));
         }
+        Button close=button("Close",this::closeEditor);close.setTextColor(NAVY);close.setBackground(surface(TINT,NAVY,8));bottom.addView(close,wrap());
         r.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
-        statusView=text("離線可用 · 自動儲存",11,false);statusView.setTextColor(MUTED);r.addView(statusView);
+        statusView=editorStatus;
+        if(inlineEditor){
+            inlineId=existing==null?null:existing.id;
+            if(existing==null){newHost.addView(r);listAdapter.notifyDataSetChanged();}
+            else {listAdapter.notifyDataSetChanged();for(int i=0;i<list.size();i++)if(list.get(i).id.equals(existing.id)){listView.setSelection(i);break;}}
+            if(!editorReadOnly&&noteInput!=null)noteInput.post(()->{if(noteInput!=null){noteInput.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(noteInput,InputMethodManager.SHOW_IMPLICIT);}});
+        }
     }
 
     private void scheduleSave() {
@@ -376,7 +446,7 @@ public final class MainActivity extends Activity {
         activeNote.categoryId=selectedCategory;
         activeNote.content=content;
         activeNote.revision=Math.max(0,activeNote.revision)+1;
-        activeNote.updatedAt=activeNote.revision==1?activeNote.createdAt:sessionEditTime;
+        activeNote.updatedAt=(activeNote.revision==1||sessionEditTime==activeNote.createdAt)?activeNote.createdAt:sessionEditTime;
         db.save(activeNote);
         lastSavedText=content;
         message("已儲存本機 · 待同步");
@@ -385,13 +455,14 @@ public final class MainActivity extends Activity {
     private void finishEditing() {
         saveEditor(true);
         activeNote=null;noteInput=null;categorySpinner=null;
-        editorReadOnly=false;
+        editorReadOnly=false;inlineId=null;editorPanel=null;
+        if(newHost!=null)newHost.removeAllViews();
     }
     private void noteActions(LocalDb.Note note) {
         boolean owned=note.originDeviceId.equals(api.deviceId());
         String[] actions=owned
                 ?new String[]{"複製全部","開啟筆記",note.archivedAt==null?"封存":"還原","刪除"}
-                :new String[]{"複製全部","開啟筆記",note.archivedAt==null?"封存":"還原"};
+                :new String[]{"複製全部","開啟筆記",note.archivedAt==null?"封存":"還原","刪除"};
         new AlertDialog.Builder(this).setTitle("筆記操作").setItems(actions,(dialog,which)->{
             if(which==0)copy(note.content);
             if(which==1)showEditor(note);
@@ -400,7 +471,7 @@ public final class MainActivity extends Activity {
         }).show();
     }
     private void confirmDelete(LocalDb.Note note) {
-        if(!note.originDeviceId.equals(api.deviceId())){toast("只能在建立端刪除筆記");return;}
+        
         new AlertDialog.Builder(this).setTitle("刪除筆記？")
                 .setMessage("刪除將同步至所有裝置，無法復原。")
                 .setNegativeButton("取消",null)
@@ -512,9 +583,9 @@ public final class MainActivity extends Activity {
             finally {syncing.set(false);}
             String result=error;
             runOnUiThread(()->{
-                if(homeShowing)refreshList();
+                if(homeShowing&&activeNote==null)refreshList();
                 if(result!=null)message(result);
-                else if(!homeShowing)message("已同步");
+                else message("Synced");
             });
         });
     }

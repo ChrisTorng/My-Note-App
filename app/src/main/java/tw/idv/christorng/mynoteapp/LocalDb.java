@@ -98,6 +98,13 @@ final class LocalDb extends SQLiteOpenHelper {
         }
         return result;
     }
+    synchronized int currentCount(String category) {
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT COUNT(*) FROM notes WHERE category_id=? AND archived_at IS NULL",new String[]{category})){return c.moveToFirst()?c.getInt(0):0;}
+    }
+    synchronized int[] counts(String category,String query) {
+        if(!query.trim().isEmpty())return new int[]{list(false,category,query).size(),list(true,category,query).size()};
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT SUM(CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END),SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END) FROM notes WHERE category_id=?",new String[]{category})){return c.moveToFirst()?new int[]{c.getInt(0),c.getInt(1)}:new int[]{0,0};}
+    }
     synchronized List<Note> dirtyNotes() {
         List<Note> notes=new ArrayList<>();
         try(Cursor c=getReadableDatabase().rawQuery("SELECT "+FIELDS+" FROM notes WHERE dirty=1 ORDER BY updated_at",null)) {
