@@ -18,7 +18,7 @@ android {
                 storeFile file(keyPath)
                 storeType 'PKCS12'
                 storePassword System.getenv('MYNOTE_SIGNING_PASSWORD')
-                keyAlias 'mynote'
+                keyAlias (System.getenv('MYNOTE_SIGNING_ALIAS') ?: 'mynote')
                 keyPassword System.getenv('MYNOTE_SIGNING_PASSWORD')
             }
         }
