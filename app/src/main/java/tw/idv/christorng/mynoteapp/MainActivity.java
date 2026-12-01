@@ -163,8 +163,9 @@ public final class MainActivity extends Activity {
         if(bold)t.setTypeface(null,Typeface.BOLD);return t;
     }
     private LinearLayout root() {
-        LinearLayout r=column();r.setBackgroundColor(BG);r.setFitsSystemWindows(true);pad(r,8,4);
-        setContentView(r);return r;
+        LinearLayout outer=column();outer.setBackgroundColor(BG);outer.setFitsSystemWindows(true);
+        LinearLayout r=column();r.setBackgroundColor(BG);pad(r,8,4);
+        outer.addView(r,fill());setContentView(outer);return r;
     }
     private void banner(LinearLayout r,String title,Button action) {
         LinearLayout line=row();
@@ -252,7 +253,7 @@ public final class MainActivity extends Activity {
         r.addView(header,new LinearLayout.LayoutParams(-1,dp(42)));
         LinearLayout catHeader=row();TextView catLabel=text("CATEGORIES",11,true);catLabel.setTextColor(MUTED);catHeader.addView(catLabel,weight());
         addIcon(catHeader,"✎","Rename category",this::renameCategory);addIcon(catHeader,"×","Delete category",this::deleteCategory);
-        r.addView(catHeader);
+        r.addView(catHeader,new LinearLayout.LayoutParams(-1,dp(32)));
         HorizontalScrollView strip=new HorizontalScrollView(this);strip.setHorizontalScrollBarEnabled(false);categoryNav=row();
         strip.addView(categoryNav);r.addView(strip,new LinearLayout.LayoutParams(-1,dp(37)));
         Button add=button("＋ New note",()->showEditor(null));add.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);add.setTextColor(NAVY);
@@ -262,11 +263,15 @@ public final class MainActivity extends Activity {
         for(TextView t:new TextView[]{currentCount,archiveCount}){pad(t,9,6);tabs.addView(t,wrap());}
         currentCount.setOnClickListener(v->{archived=false;showHome();});
         archiveCount.setOnClickListener(v->{archived=true;showHome();});
-        tabs.addView(new View(this),weight());
+        // A plain View measured with WRAP_CONTENT consumes the entire available height.
+        // The spacer must expand horizontally only, never vertically.
+        tabs.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
         final EditText filter=new EditText(this);filter.setSingleLine(true);filter.setTextSize(14);filter.setTextColor(INK);filter.setHintTextColor(MUTED);filter.setHint("Search text or date");filter.setBackground(surface(PAPER,LINE,8));pad(filter,9,4);
         filter.setText(search);filter.setSelection(filter.length());filter.setVisibility(searchOpen||!search.isEmpty()?View.VISIBLE:View.GONE);
         addIcon(tabs,"⌕","Search",()->{searchOpen=filter.getVisibility()!=View.VISIBLE;filter.setVisibility(searchOpen?View.VISIBLE:View.GONE);if(searchOpen){filter.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(filter,InputMethodManager.SHOW_IMPLICIT);}else{filter.setText("");((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(filter.getWindowToken(),0);}});
-        r.addView(tabs);r.addView(filter,new LinearLayout.LayoutParams(-1,dp(36)));
+        LinearLayout.LayoutParams toolbarParams=new LinearLayout.LayoutParams(-1,dp(36));
+        toolbarParams.topMargin=dp(5);toolbarParams.bottomMargin=dp(4);
+        r.addView(tabs,toolbarParams);r.addView(filter,new LinearLayout.LayoutParams(-1,dp(36)));
         newHost=column();r.addView(newHost,new LinearLayout.LayoutParams(-1,-2));
         listView=new ListView(this);listView.setDivider(new android.graphics.drawable.ColorDrawable(BG));listView.setDividerHeight(dp(4));listView.setCacheColorHint(Color.TRANSPARENT);listView.setItemsCanFocus(true);
         listAdapter=new BaseAdapter() {
@@ -283,7 +288,7 @@ public final class MainActivity extends Activity {
                 if(convertView instanceof LinearLayout && convertView.getTag() instanceof TextView[]) {
                     cell=(LinearLayout)convertView;TextView[] views=(TextView[])cell.getTag();title=views[0];excerpt=views[1];device=views[2];dates=views[3];lock=views[4];copy=views[5];archive=views[6];delete=views[7];
                 } else {
-                    cell=column();pad(cell,8,5);cell.setBackground(surface(PAPER,LINE,9));
+                    cell=column();cell.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));pad(cell,8,5);cell.setBackground(surface(PAPER,LINE,9));
                     title=text("",14,true);excerpt=text("",12,false);excerpt.setTextColor(MUTED);
                     for(TextView t:new TextView[]{title,excerpt}){t.setEllipsize(TextUtils.TruncateAt.END);t.setLinkTextColor(NAVY);cell.addView(t,new LinearLayout.LayoutParams(-1,-2));}
                     LinearLayout footer=row();device=text("",10,false);device.setTextColor(NAVY);device.setSingleLine(true);device.setEllipsize(TextUtils.TruncateAt.END);footer.addView(device,weight());
@@ -304,7 +309,7 @@ public final class MainActivity extends Activity {
                 return cell;
             }
         };
-        listView.setAdapter(listAdapter);listView.setOnItemClickListener((p,v,pos,id)->showEditor(list.get(pos)));listView.setOnItemLongClickListener((p,v,pos,id)->{noteActions(list.get(pos));return true;});
+        listView.setBackgroundColor(BG);listView.setAdapter(listAdapter);listView.setOnItemClickListener((p,v,pos,id)->showEditor(list.get(pos)));listView.setOnItemLongClickListener((p,v,pos,id)->{noteActions(list.get(pos));return true;});
         r.addView(listView,weightHeight());
         filter.addTextChangedListener(new TextWatcher(){
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -355,7 +360,7 @@ public final class MainActivity extends Activity {
         editorReadOnly=!activeNote.originDeviceId.equals(api.deviceId());
         lastSavedText=activeNote.content;
         LinearLayout r=inlineEditor?column():root();
-        if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;}
+        if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;if(existing!=null)r.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));}
         LinearLayout heading=row();
         TextView title=text(existing==null?"New note":compactDates(activeNote),11,false);
         title.setGravity(Gravity.CENTER_VERTICAL);title.setTextColor(NAVY);heading.addView(title,weight());
