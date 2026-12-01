@@ -27,14 +27,14 @@ $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 try { $env:MYNOTE_LOCAL_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
 finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 try {
-    if ($env:MYNOTE_LOCAL_PASSWORD -notmatch '^[!-~]{12,128}
+    if ($env:MYNOTE_LOCAL_PASSWORD -notmatch '^[!-~]{12,128}$') { throw 'Use 12-128 printable ASCII characters without spaces.' }
     if (!(Test-Path $key)) {
         $confirm = Read-Host 'Repeat password' -AsSecureString
         $p = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($confirm)
         try { if ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p) -cne $env:MYNOTE_LOCAL_PASSWORD) { throw 'Passwords differ.' } }
         finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p) }
         $generated = New-SelfSignedCertificate -Type Custom -Subject 'CN=My Note App, O=MyNote, C=TW' -FriendlyName 'mynote' -CertStoreLocation 'Cert:\CurrentUser\My' -Provider 'Microsoft Software Key Storage Provider' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy ExportableEncrypted -NotAfter (Get-Date).AddYears(40)
-        $tempKey = "$key.tmp"
+        $tempKey = "$key.tmp.pfx"
         try {
             Export-PfxCertificate -Cert $generated -FilePath $tempKey -Password $secure -ChainOption EndEntityCertOnly -CryptoAlgorithmOption AES256_SHA256 | Out-Null
             $testPfx = Get-PfxData -FilePath $tempKey -Password $secure
@@ -50,34 +50,6 @@ try {
     $certificates = @($pfx.EndEntityCertificates)
     if ($certificates.Count -ne 1) { throw 'Expected exactly one signing certificate in the PKCS12.' }
     [IO.File]::WriteAllBytes($cert, $certificates[0].RawData)
-    $fingerprint = (Get-FileHash $cert -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($pin -and $pin.ToLowerInvariant() -ne $fingerprint) { throw 'Existing certificate pin does not match this key. Nothing was changed.' }
-    if (!$pin) {
-        gh variable set MYNOTE_SIGNING_CERT_SHA256 --repo $repo --body $fingerprint
-        Check-Exit
-    }
-    [Convert]::ToBase64String([IO.File]::ReadAllBytes($key)) | gh secret set MYNOTE_SIGNING_KEYSTORE_B64 --repo $repo
-    Check-Exit
-    $env:MYNOTE_LOCAL_PASSWORD | gh secret set MYNOTE_SIGNING_PASSWORD --repo $repo
-    Check-Exit
-    Write-Host "Certificate SHA-256: $fingerprint"
-    Write-Host "IMPORTANT: back up $key and the password separately. Never upload the key publicly."
-    gh workflow run android.yml --repo $repo --ref main
-    Check-Exit
-    Write-Host 'Signed Android build dispatched. See GitHub Actions for its result.'
-}
-finally { Remove-Item Env:MYNOTE_LOCAL_PASSWORD -ErrorAction SilentlyContinue }
-) { throw 'Use 12-128 printable ASCII characters without spaces for compatibility with Java PKCS12.' }
-    if (!(Test-Path $key)) {
-        $confirm = Read-Host 'Repeat password' -AsSecureString
-        $p = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($confirm)
-        try { if ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p) -cne $env:MYNOTE_LOCAL_PASSWORD) { throw 'Passwords differ.' } }
-        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p) }
-        & $kt.Source -genkeypair -noprompt -storetype PKCS12 -keystore $key -alias mynote -keyalg RSA -keysize 3072 -validity 14600 -dname 'CN=My Note App, O=MyNote, C=TW' -storepass:env MYNOTE_LOCAL_PASSWORD -keypass:env MYNOTE_LOCAL_PASSWORD
-        Check-Exit
-    }
-    & $kt.Source -exportcert -storetype PKCS12 -keystore $key -alias mynote -storepass:env MYNOTE_LOCAL_PASSWORD -file $cert
-    Check-Exit
     $fingerprint = (Get-FileHash $cert -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($pin -and $pin.ToLowerInvariant() -ne $fingerprint) { throw 'Existing certificate pin does not match this key. Nothing was changed.' }
     if (!$pin) {
