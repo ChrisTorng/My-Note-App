@@ -12,7 +12,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.content.res.Configuration;
+import android.content.res.ColorStateList;
 import android.text.TextUtils;
 import android.os.Build;
 import android.os.Bundle;
@@ -33,6 +35,8 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
@@ -58,6 +62,7 @@ public final class MainActivity extends Activity {
     private int NAVY,PAPER,MUTED,BG,INK,LINE,TINT,DANGER;
     private LinearLayout homeRoot,newHost,editorPanel,categoryNav;
     private TextView currentCount,archiveCount,deviceLabel;
+    private Button newNoteButton;
     private boolean searchOpen,inlineEditor;
     private String inlineId;
     private int savedPosition,savedOffset;
@@ -143,6 +148,8 @@ public final class MainActivity extends Activity {
         super.onBackPressed();
     }
 
+    private static final int TOUCH_TARGET = 48;
+
     private int dp(float value) { return Math.round(value*getResources().getDisplayMetrics().density); }
     private LinearLayout column() { LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v; }
     private LinearLayout row() { LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v; }
@@ -153,7 +160,7 @@ public final class MainActivity extends Activity {
     private void pad(View v,int horizontal,int vertical) {v.setPadding(dp(horizontal),dp(vertical),dp(horizontal),dp(vertical));}
     private Button button(String text,Runnable onClick) {
         Button b=new Button(this);b.setText(text);b.setTextSize(12);
-        b.setAllCaps(false);b.setMinHeight(dp(32));b.setMinimumHeight(dp(32));b.setMinWidth(0);b.setMinimumWidth(0);
+        b.setAllCaps(false);b.setMinHeight(dp(TOUCH_TARGET));b.setMinimumHeight(dp(TOUCH_TARGET));b.setMinWidth(0);b.setMinimumWidth(0);
         b.setPadding(dp(8),dp(3),dp(8),dp(3));b.setTextColor(INK);b.setBackground(surface(PAPER,LINE,8));
         if(onClick!=null)b.setOnClickListener(v->onClick.run());
         return b;
@@ -174,10 +181,31 @@ public final class MainActivity extends Activity {
         if(action!=null)line.addView(action,wrap());
         r.addView(line,new LinearLayout.LayoutParams(-1,-2));
     }
-    private TextView iconButton(String glyph,String label,Runnable action){
-        TextView v=text(glyph,19,false);v.setGravity(Gravity.CENTER);v.setContentDescription(label);v.setBackground(surface(PAPER,LINE,6));v.setOnClickListener(w->action.run());if(Build.VERSION.SDK_INT>=26)v.setTooltipText(label);return v;
+    private ImageButton iconButton(int icon, String label, int color, Runnable action) {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(icon);
+        button.setColorFilter(color);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setPadding(0, 0, 0, 0);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(TINT), null,
+                surface(Color.WHITE, 0, 8)));
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+        if (action != null) button.setOnClickListener(v -> action.run());
+        return button;
     }
-    private void addIcon(LinearLayout r,String glyph,String label,Runnable action){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(30),dp(32));p.leftMargin=dp(3);r.addView(iconButton(glyph,label,action),p);}
+
+    private void addIcon(LinearLayout row, int icon, String label, int color, Runnable action) {
+        row.addView(iconButton(icon, label, color, action),
+                new LinearLayout.LayoutParams(dp(TOUCH_TARGET), dp(TOUCH_TARGET)));
+    }
+
+    private void setArchiveIcon(ImageButton button, boolean archived) {
+        String label = archived ? "Restore note" : "Archive note";
+        button.setImageResource(archived ? R.drawable.ic_restore : R.drawable.ic_archive);
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+    }
     private void message(String s) {
         if(statusView!=null)statusView.setText(s);
     }
@@ -248,19 +276,18 @@ public final class MainActivity extends Activity {
         TextView brand=text("MyNote",16,true);header.addView(brand,wrap());
         statusView=text("",10,false);statusView.setTextColor(MUTED);statusView.setSingleLine(true);statusView.setEllipsize(TextUtils.TruncateAt.END);pad(statusView,6,0);header.addView(statusView,weight());
         Button app=button("App",null);app.setOnClickListener(v->showMenu(app));header.addView(app,wrap());
-        deviceLabel=text(api.deviceName(),12,false);pad(deviceLabel,8,5);deviceLabel.setTextColor(NAVY);deviceLabel.setOnClickListener(v->renameDevice());header.addView(deviceLabel,wrap());
+        deviceLabel=text(api.deviceName(),12,false);pad(deviceLabel,8,5);deviceLabel.setMinHeight(dp(TOUCH_TARGET));deviceLabel.setGravity(Gravity.CENTER);deviceLabel.setTextColor(NAVY);deviceLabel.setOnClickListener(v->renameDevice());header.addView(deviceLabel,wrap());
         Button signOut=button("Sign out",()->new AlertDialog.Builder(this).setMessage("Sign out? Unsynced notes stay on this device.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(a,b)->{api.clearSession();showLogin();}).show());header.addView(signOut,wrap());
-        r.addView(header,new LinearLayout.LayoutParams(-1,dp(42)));
+        r.addView(header,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
         LinearLayout catHeader=row();TextView catLabel=text("CATEGORIES",11,true);catLabel.setTextColor(MUTED);catHeader.addView(catLabel,weight());
-        addIcon(catHeader,"✎","Rename category",this::renameCategory);addIcon(catHeader,"×","Delete category",this::deleteCategory);
-        r.addView(catHeader,new LinearLayout.LayoutParams(-1,dp(32)));
+        addIcon(catHeader,R.drawable.ic_rename,"Rename category",INK,this::renameCategory);
+        addIcon(catHeader,R.drawable.ic_delete,"Delete category",INK,this::deleteCategory);
+        r.addView(catHeader,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
         HorizontalScrollView strip=new HorizontalScrollView(this);strip.setHorizontalScrollBarEnabled(false);categoryNav=row();
-        strip.addView(categoryNav);r.addView(strip,new LinearLayout.LayoutParams(-1,dp(37)));
-        Button add=button("＋ New note",()->showEditor(null));add.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);add.setTextColor(NAVY);
-        r.addView(add,new LinearLayout.LayoutParams(-1,dp(34)));
+        strip.addView(categoryNav);r.addView(strip,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
         LinearLayout tabs=row();
         currentCount=text("",13,false);archiveCount=text("",13,false);
-        for(TextView t:new TextView[]{currentCount,archiveCount}){pad(t,9,6);tabs.addView(t,wrap());}
+        for(TextView t:new TextView[]{currentCount,archiveCount}){pad(t,9,0);t.setGravity(Gravity.CENTER);tabs.addView(t,new LinearLayout.LayoutParams(-2,dp(TOUCH_TARGET)));}
         currentCount.setOnClickListener(v->{archived=false;showHome();});
         archiveCount.setOnClickListener(v->{archived=true;showHome();});
         // A plain View measured with WRAP_CONTENT consumes the entire available height.
@@ -268,10 +295,32 @@ public final class MainActivity extends Activity {
         tabs.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
         final EditText filter=new EditText(this);filter.setSingleLine(true);filter.setTextSize(14);filter.setTextColor(INK);filter.setHintTextColor(MUTED);filter.setHint("Search text or date");filter.setBackground(surface(PAPER,LINE,8));pad(filter,9,4);
         filter.setText(search);filter.setSelection(filter.length());filter.setVisibility(searchOpen||!search.isEmpty()?View.VISIBLE:View.GONE);
-        addIcon(tabs,"⌕","Search",()->{searchOpen=filter.getVisibility()!=View.VISIBLE;filter.setVisibility(searchOpen?View.VISIBLE:View.GONE);if(searchOpen){filter.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(filter,InputMethodManager.SHOW_IMPLICIT);}else{filter.setText("");((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(filter.getWindowToken(),0);}});
-        LinearLayout.LayoutParams toolbarParams=new LinearLayout.LayoutParams(-1,dp(36));
-        toolbarParams.topMargin=dp(5);toolbarParams.bottomMargin=dp(4);
-        r.addView(tabs,toolbarParams);r.addView(filter,new LinearLayout.LayoutParams(-1,dp(36)));
+        ImageButton searchButton = iconButton(R.drawable.ic_search, "Search", INK, null);
+        updateSearchIcon(searchButton, filter.getVisibility() == View.VISIBLE);
+        searchButton.setOnClickListener(v -> {
+            searchOpen = filter.getVisibility() != View.VISIBLE;
+            filter.setVisibility(searchOpen ? View.VISIBLE : View.GONE);
+            updateSearchIcon(searchButton, searchOpen);
+            InputMethodManager keyboard = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (searchOpen) {
+                filter.requestFocus();
+                keyboard.showSoftInput(filter, InputMethodManager.SHOW_IMPLICIT);
+            } else {
+                filter.setText("");
+                keyboard.hideSoftInputFromWindow(filter.getWindowToken(), 0);
+            }
+        });
+        tabs.addView(searchButton, new LinearLayout.LayoutParams(dp(TOUCH_TARGET), dp(TOUCH_TARGET)));
+        r.addView(tabs, new LinearLayout.LayoutParams(-1, dp(TOUCH_TARGET)));
+        r.addView(filter, new LinearLayout.LayoutParams(-1, dp(40)));
+
+        newNoteButton = button("New note", this::startNewNote);
+        newNoteButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        newNoteButton.setTextColor(NAVY);
+        newNoteButton.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_add, 0, 0, 0);
+        newNoteButton.setCompoundDrawablePadding(dp(4));
+        newNoteButton.setCompoundDrawableTintList(ColorStateList.valueOf(NAVY));
+        r.addView(newNoteButton, new LinearLayout.LayoutParams(-1, dp(TOUCH_TARGET)));
         newHost=column();r.addView(newHost,new LinearLayout.LayoutParams(-1,-2));
         listView=new ListView(this);listView.setDivider(new android.graphics.drawable.ColorDrawable(BG));listView.setDividerHeight(dp(4));listView.setCacheColorHint(Color.TRANSPARENT);listView.setItemsCanFocus(true);
         listAdapter=new BaseAdapter() {
@@ -284,26 +333,74 @@ public final class MainActivity extends Activity {
                 LocalDb.Note n=list.get(position);
                 if(getItemViewType(position)==1&&editorPanel!=null)return editorPanel;
                 LinearLayout cell;
-                TextView title,excerpt,device,dates,lock,copy,archive,delete;
-                if(convertView instanceof LinearLayout && convertView.getTag() instanceof TextView[]) {
-                    cell=(LinearLayout)convertView;TextView[] views=(TextView[])cell.getTag();title=views[0];excerpt=views[1];device=views[2];dates=views[3];lock=views[4];copy=views[5];archive=views[6];delete=views[7];
+                TextView title, excerpt, device, dates;
+                ImageView lock;
+                ImageButton copy, archive, delete;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof View[]) {
+                    cell = (LinearLayout) convertView;
+                    View[] views = (View[]) cell.getTag();
+                    title = (TextView) views[0]; excerpt = (TextView) views[1];
+                    device = (TextView) views[2]; dates = (TextView) views[3];
+                    lock = (ImageView) views[4]; copy = (ImageButton) views[5];
+                    archive = (ImageButton) views[6]; delete = (ImageButton) views[7];
                 } else {
-                    cell=column();cell.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));pad(cell,8,5);cell.setBackground(surface(PAPER,LINE,9));
-                    title=text("",14,true);excerpt=text("",12,false);excerpt.setTextColor(MUTED);
-                    for(TextView t:new TextView[]{title,excerpt}){t.setEllipsize(TextUtils.TruncateAt.END);t.setLinkTextColor(NAVY);cell.addView(t,new LinearLayout.LayoutParams(-1,-2));}
-                    LinearLayout footer=row();device=text("",10,false);device.setTextColor(NAVY);device.setSingleLine(true);device.setEllipsize(TextUtils.TruncateAt.END);footer.addView(device,weight());
-                    dates=text("",10,false);dates.setTextColor(MUTED);dates.setSingleLine(true);footer.addView(dates,wrap());
-                    lock=text("▣",12,false);lock.setContentDescription("Read only");lock.setTextColor(MUTED);pad(lock,3,0);footer.addView(lock,wrap());
-                    copy=iconButton("▢","Copy entire note",()->{});archive=iconButton("▣","Archive",()->{});delete=iconButton("×","Delete note",()->{});delete.setTextColor(DANGER);
-                    for(TextView t:new TextView[]{copy,archive,delete}){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(30),dp(32));p.leftMargin=dp(3);footer.addView(t,p);}
-                    cell.addView(footer);cell.setTag(new TextView[]{title,excerpt,device,dates,lock,copy,archive,delete});
+                    cell = column();
+                    cell.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, -2));
+                    pad(cell, 8, 4);
+                    cell.setBackground(surface(PAPER, LINE, 9));
+
+                    LinearLayout titleRow = row();
+                    title = text("", 14, true);
+                    titleRow.addView(title, weight());
+                    ImageView disclosure = new ImageView(MainActivity.this);
+                    disclosure.setImageResource(R.drawable.ic_expand);
+                    disclosure.setColorFilter(MUTED);
+                    titleRow.addView(disclosure, new LinearLayout.LayoutParams(dp(20), dp(20)));
+                    cell.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
+                    excerpt = text("", 12, false);
+                    excerpt.setTextColor(MUTED);
+                    cell.addView(excerpt, new LinearLayout.LayoutParams(-1, -2));
+                    for (TextView preview : new TextView[]{title, excerpt}) {
+                        preview.setEllipsize(TextUtils.TruncateAt.END);
+                        preview.setLinkTextColor(NAVY);
+                    }
+
+                    LinearLayout footer = row();
+                    device = text("", 10, false);
+                    device.setTextColor(NAVY);
+                    device.setMaxWidth(dp(40));
+                    device.setSingleLine(true);
+                    device.setEllipsize(TextUtils.TruncateAt.END);
+                    footer.addView(device, wrap());
+                    dates = text("", 10, false);
+                    dates.setTextColor(MUTED);
+                    dates.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+                    dates.setSingleLine(true);
+                    dates.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams datesParams = weight();
+                    datesParams.leftMargin = dp(4);
+                    footer.addView(dates, datesParams);
+                    lock = new ImageView(MainActivity.this);
+                    lock.setImageResource(R.drawable.ic_lock);
+                    lock.setColorFilter(MUTED);
+                    lock.setContentDescription("Read only");
+                    footer.addView(lock, new LinearLayout.LayoutParams(dp(16), dp(16)));
+
+                    copy = iconButton(R.drawable.ic_copy, "Copy entire note", INK, null);
+                    archive = iconButton(R.drawable.ic_archive, "Archive note", INK, null);
+                    delete = iconButton(R.drawable.ic_delete, "Delete note", DANGER, null);
+                    for (ImageButton action : new ImageButton[]{copy, archive, delete}) {
+                        footer.addView(action, new LinearLayout.LayoutParams(dp(TOUCH_TARGET), dp(TOUCH_TARGET)));
+                    }
+                    cell.addView(footer);
+                    cell.setTag(new View[]{title, excerpt, device, dates, lock, copy, archive, delete});
                 }
                 String[] parts=n.content.split("\\r?\\n",2);String extra=parts.length>1?parts[1].replaceAll("[\\r\\n]+"," ").trim():"";
                 title.setMaxLines(extra.isEmpty()?2:1);title.setText(parts[0]);Linkify.addLinks(title,Linkify.WEB_URLS);title.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                 excerpt.setMaxLines(1);excerpt.setText(extra);excerpt.setVisibility(extra.isEmpty()?View.GONE:View.VISIBLE);Linkify.addLinks(excerpt,Linkify.WEB_URLS);excerpt.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                 for(TextView t:new TextView[]{title,excerpt}){t.setFocusable(false);t.setOnClickListener(v->showEditor(n));}
                 boolean owned=n.originDeviceId.equals(api.deviceId());device.setText(n.originDeviceName);dates.setText(compactDates(n));lock.setVisibility(owned?View.GONE:View.VISIBLE);delete.setVisibility(View.VISIBLE);
-                copy.setOnClickListener(v->copy(n.content));archive.setText(n.archivedAt==null?"▣":"↶");archive.setContentDescription(n.archivedAt==null?"Archive note":"Restore note");
+                copy.setOnClickListener(v->copy(n.content));setArchiveIcon(archive,n.archivedAt!=null);
                 archive.setOnClickListener(v->{if(activeNote!=null)finishEditing();db.archive(n.id,n.archivedAt==null);requestSync();refreshList();});
                 delete.setOnClickListener(v->confirmDelete(n));cell.setOnClickListener(v->showEditor(n));
                 return cell;
@@ -318,6 +415,23 @@ public final class MainActivity extends Activity {
         });
         refreshList();
     }
+    private void updateSearchIcon(ImageButton button, boolean open) {
+        String label = open ? "Close search" : "Search";
+        button.setImageResource(open ? R.drawable.ic_delete : R.drawable.ic_search);
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+    }
+
+    private void startNewNote() {
+        if (activeNote != null) finishEditing();
+        if (archived) {
+            archived = false;
+            refreshList();
+            listView.setSelection(0);
+        }
+        showEditor(null);
+    }
+
     private void refreshList() {
         if(listAdapter==null||!homeShowing||activeNote!=null)return;
         list=db.list(archived,category,search);
@@ -330,7 +444,8 @@ public final class MainActivity extends Activity {
             Button chip=button(c.name+"  "+db.currentCount(c.id),()->{category=c.id;showHome();});boolean selected=category.equals(c.id);chip.setBackground(surface(selected?TINT:PAPER,selected?NAVY:LINE,8));chip.setTextColor(selected?NAVY:INK);
             LinearLayout.LayoutParams p=wrap();p.rightMargin=dp(5);categoryNav.addView(chip,p);
         }
-        categoryNav.addView(button("＋",this::addCategory),wrap());categoryNav.post(()->((HorizontalScrollView)categoryNav.getParent()).scrollTo(x,0));
+        addIcon(categoryNav,R.drawable.ic_add,"Add category",INK,this::addCategory);
+        categoryNav.post(()->((HorizontalScrollView)categoryNav.getParent()).scrollTo(x,0));
         message("Synced / Local");
     }
     private static boolean sameMinute(long a,long b){return a/60000==b/60000;}
@@ -364,10 +479,13 @@ public final class MainActivity extends Activity {
         LinearLayout heading=row();
         TextView title=text(existing==null?"New note":compactDates(activeNote),11,false);
         title.setGravity(Gravity.CENTER_VERTICAL);title.setTextColor(NAVY);heading.addView(title,weight());
-        addIcon(heading,"▢","Copy entire note",()->copy(noteInput!=null?noteInput.getText().toString():activeNote.content));
+        if (existing != null) {
+            addIcon(heading, R.drawable.ic_copy, "Copy entire note", NAVY,
+                    () -> copy(noteInput != null ? noteInput.getText().toString() : activeNote.content));
+        }
         r.addView(heading);
         List<LocalDb.Category> cats=db.categories();
-        if(!editorReadOnly) {
+        if(existing != null && !editorReadOnly) {
             categorySpinner=new Spinner(this);
             ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item);
             int selected=0;
@@ -381,7 +499,7 @@ public final class MainActivity extends Activity {
                 @Override public void onNothingSelected(AdapterView<?> p){}
             });
             r.addView(categorySpinner,new LinearLayout.LayoutParams(-1,-2));
-        } else {
+        } else if (editorReadOnly) {
             TextView readOnlyLabel=text("Read only · "+activeNote.originDeviceName,11,false);
             pad(readOnlyLabel,1,12);r.addView(readOnlyLabel);
         }
@@ -415,19 +533,26 @@ public final class MainActivity extends Activity {
         LinearLayout bottom=row();
         TextView editorStatus=text("Saved locally",10,false);editorStatus.setTextColor(MUTED);bottom.addView(editorStatus,weight());
         if(existing!=null) {
-            addIcon(bottom,existing.archivedAt==null?"▣":"↶",existing.archivedAt==null?"Archive note":"Restore note",()->{
+            addIcon(bottom,existing.archivedAt==null?R.drawable.ic_archive:R.drawable.ic_restore,
+                    existing.archivedAt==null?"Archive note":"Restore note",INK,()->{
                 saveEditor(false);
                 db.archive(activeNote.id,activeNote.archivedAt==null);
                 requestSync();closeEditor();
             });
-            addIcon(bottom,"×","Delete note",()->confirmDelete(activeNote));
+            addIcon(bottom,R.drawable.ic_delete,"Delete note",DANGER,()->confirmDelete(activeNote));
         }
-        Button close=button("Close",this::closeEditor);close.setTextColor(NAVY);close.setBackground(surface(TINT,NAVY,8));bottom.addView(close,wrap());
+        Button close=button("Close",this::closeEditor);close.setTextColor(NAVY);close.setBackground(surface(TINT,NAVY,8));
+        if (existing != null) {
+            close.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_collapse, 0, 0, 0);
+            close.setCompoundDrawablePadding(dp(4));
+            close.setCompoundDrawableTintList(ColorStateList.valueOf(NAVY));
+        }
+        bottom.addView(close,wrap());
         r.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
         statusView=editorStatus;
         if(inlineEditor){
             inlineId=existing==null?null:existing.id;
-            if(existing==null){newHost.addView(r);listAdapter.notifyDataSetChanged();}
+            if(existing==null){newNoteButton.setVisibility(View.GONE);newHost.addView(r);listAdapter.notifyDataSetChanged();}
             else {listAdapter.notifyDataSetChanged();for(int i=0;i<list.size();i++)if(list.get(i).id.equals(existing.id)){listView.setSelection(i);break;}}
             if(!editorReadOnly&&noteInput!=null)noteInput.post(()->{if(noteInput!=null){noteInput.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(noteInput,InputMethodManager.SHOW_IMPLICIT);}});
         }
@@ -467,6 +592,7 @@ public final class MainActivity extends Activity {
         activeNote=null;noteInput=null;categorySpinner=null;
         editorReadOnly=false;inlineId=null;editorPanel=null;
         if(newHost!=null)newHost.removeAllViews();
+        if(newNoteButton!=null)newNoteButton.setVisibility(View.VISIBLE);
     }
     private void noteActions(LocalDb.Note note) {
         boolean owned=note.originDeviceId.equals(api.deviceId());
