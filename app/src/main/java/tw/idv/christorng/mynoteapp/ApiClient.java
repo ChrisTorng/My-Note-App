@@ -34,6 +34,11 @@ final class ApiClient {
     ApiClient(Context context) {
         this.context = context.getApplicationContext();
         this.prefs = this.context.getSharedPreferences("account", Context.MODE_PRIVATE);
+        // The two exact HTTPS origins identify the same existing MyNote deployment.
+        // Never use this exception for a different server or as a default for new installs.
+        if ("https://mynote.christorng.workers.dev".equals(origin())) {
+            prefs.edit().putString("workerOrigin", "https://mynote-api.christorng.idv.tw").apply();
+        }
     }
 
     String deviceId() { return prefs.getString("deviceId", ""); }
