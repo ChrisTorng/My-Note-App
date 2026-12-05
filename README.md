@@ -23,7 +23,7 @@
 
 **從舊版升級：** 舊版 APK 曾包含固定的維護者 Worker 網址；新版移除該預設，首次開啟必須重新輸入 Worker 網址與存取碼。SQLite 本機筆記不會被刪除。切換到其他後端前請確認資料隔離，避免把既有離線筆記同步到錯誤的服務。
 
-**v0.3.3 網域遷移：** 已儲存的 `https://mynote.christorng.workers.dev` 會自動更新為同一後端的 `https://mynote-api.christorng.idv.tw`，保留原裝置 ID、加密 session、SQLite 資料及離線佇列。其他自訂伺服器不受影響；新安裝仍無預設網址。請直接覆蓋安裝，不要清除資料或解除安裝。
+**v0.3.4 網域遷移：** 已儲存的 `https://mynote.christorng.workers.dev` 或 `https://mynote-api.christorng.idv.tw` 自動更新為 `https://mynote.christorng.idv.tw`（原生客戶端自行附加 `/api`），保留原裝置 ID、加密 session、SQLite 資料及離線佇列。其他自訂伺服器不受影響；新安裝仍無預設網址。請直接覆蓋安裝，不要清除資料或解除安裝。
 
 ## 取得 APK
 
