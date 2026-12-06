@@ -2,6 +2,10 @@
 
 獨立的 Android Studio / Gradle 專案，連線至使用者自行部署的 MyNote Cloudflare Worker。**不修改原有網站、資料庫或 API**；不會取代 Todo。
 
+## Android screenshot
+
+<img src="docs/images/android-archive.webp" alt="MyNote for Android showing an archived example note, with search and restore controls." width="340">
+
 ## 設計
 
 - **低記憶體與快速開啟**：原生 Java + Android SDK，沒有 WebView、Compose、AndroidX、第三方執行階段程式庫、背景常駐服務或喚醒鎖。`ListView` 會重用列項，避免為每筆筆記配置完整畫面。
