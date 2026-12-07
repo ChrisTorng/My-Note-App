@@ -62,8 +62,7 @@ public final class MainActivity extends Activity {
     private int NAVY,PAPER,MUTED,BG,INK,LINE,TINT,DANGER;
     private LinearLayout homeRoot,newHost,editorPanel,categoryNav;
     private LinearLayout homeChrome;
-    private boolean newInline;
-    private View newBody;
+    private boolean fullScreenEditor;
     private TextView currentCount,archiveCount,deviceLabel;
     private Button newNoteButton;
     private boolean searchOpen,inlineEditor;
@@ -265,7 +264,7 @@ public final class MainActivity extends Activity {
     }
     private void closeEditor(){
         boolean wasInline=inlineEditor;
-        if(wasInline)rememberScroll();
+        if(wasInline&&!fullScreenEditor)rememberScroll();
         if(noteInput!=null)((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(noteInput.getWindowToken(),0);
         finishEditing();quickRequested=false;
         showHome();
@@ -275,7 +274,7 @@ public final class MainActivity extends Activity {
         if(activeNote!=null)finishEditing();
         homeShowing=true;quickRequested=false;inlineEditor=false;inlineId=null;editorPanel=null;noteInput=null;
         LinearLayout r=root();homeRoot=r;
-        newInline=false;newBody=null;
+        fullScreenEditor=false;
         homeChrome=column();r.addView(homeChrome,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout header=row();
         TextView brand=text("MyNote",16,true);header.addView(brand,wrap());
@@ -413,7 +412,6 @@ public final class MainActivity extends Activity {
         };
         listView.setBackgroundColor(BG);listView.setAdapter(listAdapter);listView.setOnItemClickListener((p,v,pos,id)->showEditor(list.get(pos)));listView.setOnItemLongClickListener((p,v,pos,id)->{noteActions(list.get(pos));return true;});
         r.addView(listView,weightHeight());
-        r.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->{if(newInline && b-t!=ob-ot)fitNewEditor();});
         filter.addTextChangedListener(new TextWatcher(){
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             @Override public void onTextChanged(CharSequence s,int start,int before,int count){search=s.toString();if(activeNote!=null){finishEditing();newHost.removeAllViews();}refreshList();}
@@ -426,19 +424,6 @@ public final class MainActivity extends Activity {
         button.setImageResource(open ? R.drawable.ic_delete : R.drawable.ic_search);
         button.setContentDescription(label);
         button.setTooltipText(label);
-    }
-
-    private void fitNewEditor() {
-        if(!newInline||homeRoot==null||newBody==null)return;
-        int available=homeRoot.getHeight()-homeRoot.getPaddingTop()-homeRoot.getPaddingBottom();
-        if(available<=0)return;
-        boolean compact=available<dp(390);
-        // Move the upper controls out of the available viewport while the IME is open.
-        homeChrome.setVisibility(compact?View.GONE:View.VISIBLE);
-        int chrome=compact?0:homeChrome.getHeight();
-        int panel=Math.max(dp(100),Math.min(dp(260),available-chrome));
-        newHost.setLayoutParams(new LinearLayout.LayoutParams(-1,panel));
-        listView.setVisibility(available-chrome-panel>=dp(48)?View.VISIBLE:View.GONE);
     }
 
     private final class NoteScrollView extends ScrollView {
@@ -504,9 +489,10 @@ public final class MainActivity extends Activity {
             activeNote=n;
         }else activeNote=existing;
         editorReadOnly=!activeNote.originDeviceId.equals(api.deviceId());
+        fullScreenEditor=inlineEditor&&!editorReadOnly;
         lastSavedText=activeNote.content;
         LinearLayout r=inlineEditor?column():root();
-        if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;if(existing!=null)r.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));}
+        if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;if(!fullScreenEditor)r.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));}
         LinearLayout heading=row();
         TextView title=text(existing==null?"New note":compactDates(activeNote),11,false);
         title.setGravity(Gravity.CENTER_VERTICAL);title.setTextColor(NAVY);heading.addView(title,weight());
@@ -546,20 +532,13 @@ public final class MainActivity extends Activity {
             noteInput.setHint("Type here…");
             noteInput.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             noteInput.setText(activeNote.content);noteInput.setSelection(noteInput.length());
-            r.addView(noteInput,inlineEditor&&existing!=null?new LinearLayout.LayoutParams(-1,dp(180)):weightHeight());
+            r.addView(noteInput,weightHeight());
             noteInput.addTextChangedListener(new TextWatcher(){
                 @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 @Override public void onTextChanged(CharSequence s,int start,int before,int count){scheduleSave();}
                 @Override public void afterTextChanged(Editable e){}
             });
-            if(existing==null) {
-                noteInput.requestFocus();
-                ui.postDelayed(()->{
-                    if(noteInput!=null && noteInput.hasFocus()) {
-                        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(noteInput,InputMethodManager.SHOW_IMPLICIT);
-                    }
-                },140);
-            }
+
         }
         LinearLayout bottom=row();
         TextView editorStatus=text("Saved locally",10,false);editorStatus.setTextColor(MUTED);bottom.addView(editorStatus,weight());
@@ -579,13 +558,27 @@ public final class MainActivity extends Activity {
             close.setCompoundDrawableTintList(ColorStateList.valueOf(NAVY));
         }
         bottom.addView(close,wrap());
-        r.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
+        r.addView(bottom,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
         statusView=editorStatus;
         if(inlineEditor){
-            inlineId=existing==null?null:existing.id;
-            if(existing==null){newInline=true;newBody=noteInput;newNoteButton.setVisibility(View.GONE);newHost.addView(r,new LinearLayout.LayoutParams(-1,-1));newHost.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(260)));listAdapter.notifyDataSetChanged();homeRoot.post(this::fitNewEditor);}
-            else {listAdapter.notifyDataSetChanged();for(int i=0;i<list.size();i++)if(list.get(i).id.equals(existing.id)){listView.setSelection(i);break;}}
-            if(!editorReadOnly&&noteInput!=null)noteInput.post(()->{if(noteInput!=null){noteInput.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(noteInput,InputMethodManager.SHOW_IMPLICIT);}});
+            if(fullScreenEditor){
+                // Keep the home screen attached but let the editor occupy its entire viewport.
+                inlineId=null;
+                homeChrome.setVisibility(View.GONE);
+                newNoteButton.setVisibility(View.GONE);
+                listView.setVisibility(View.GONE);
+                newHost.setLayoutParams(weightHeight());
+                newHost.addView(r,fill());
+            }else {
+                inlineId=existing.id;
+                listAdapter.notifyDataSetChanged();
+                for(int i=0;i<list.size();i++)if(list.get(i).id.equals(existing.id)){listView.setSelection(i);break;}
+            }
+        }
+        if(!editorReadOnly&&noteInput!=null){
+            final EditText input=noteInput;
+            input.requestFocus();
+            input.postDelayed(()->{if(noteInput==input&&input.hasFocus())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);},140);
         }
     }
 
@@ -622,7 +615,7 @@ public final class MainActivity extends Activity {
         saveEditor(true);
         activeNote=null;noteInput=null;categorySpinner=null;
         editorReadOnly=false;inlineId=null;editorPanel=null;
-        newInline=false;newBody=null;
+        fullScreenEditor=false;
         if(homeChrome!=null)homeChrome.setVisibility(View.VISIBLE);
         if(listView!=null)listView.setVisibility(View.VISIBLE);
         if(newHost!=null){newHost.removeAllViews();newHost.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));}
