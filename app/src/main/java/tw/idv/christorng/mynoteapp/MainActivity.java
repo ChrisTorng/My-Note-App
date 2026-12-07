@@ -62,7 +62,10 @@ public final class MainActivity extends Activity {
     private int NAVY,PAPER,MUTED,BG,INK,LINE,TINT,DANGER;
     private LinearLayout homeRoot,newHost,editorPanel,categoryNav;
     private LinearLayout homeChrome;
-    private boolean fullScreenEditor;
+    private TextView homeStatusView;
+    private static final int HEADER_COUNT = 2;
+    private static final int CHROME_HEIGHT = 34;
+    private static final int NEW_NOTE_HEIGHT = 36;
     private TextView currentCount,archiveCount,deviceLabel;
     private Button newNoteButton;
     private boolean searchOpen,inlineEditor;
@@ -176,6 +179,13 @@ public final class MainActivity extends Activity {
         LinearLayout r=column();r.setBackgroundColor(BG);pad(r,8,4);
         outer.addView(r,fill());setContentView(outer);return r;
     }
+    private Button compactButton(String label,Runnable action) {
+        Button b=button(label,action);
+        b.setMinHeight(0);b.setMinimumHeight(0);
+        b.setPadding(dp(8),0,dp(8),0);
+        b.setIncludeFontPadding(false);
+        return b;
+    }
     private void banner(LinearLayout r,String title,Button action) {
         LinearLayout line=row();
         TextView heading=text(title,20,true);heading.setTextColor(NAVY);
@@ -199,7 +209,7 @@ public final class MainActivity extends Activity {
 
     private void addIcon(LinearLayout row, int icon, String label, int color, Runnable action) {
         row.addView(iconButton(icon, label, color, action),
-                new LinearLayout.LayoutParams(dp(TOUCH_TARGET), dp(TOUCH_TARGET)));
+                new LinearLayout.LayoutParams(dp(CHROME_HEIGHT), dp(CHROME_HEIGHT)));
     }
 
     private void setArchiveIcon(ImageButton button, boolean archived) {
@@ -264,7 +274,6 @@ public final class MainActivity extends Activity {
     }
     private void closeEditor(){
         boolean wasInline=inlineEditor;
-        if(wasInline&&!fullScreenEditor)rememberScroll();
         if(noteInput!=null)((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(noteInput.getWindowToken(),0);
         finishEditing();quickRequested=false;
         showHome();
@@ -274,24 +283,23 @@ public final class MainActivity extends Activity {
         if(activeNote!=null)finishEditing();
         homeShowing=true;quickRequested=false;inlineEditor=false;inlineId=null;editorPanel=null;noteInput=null;
         LinearLayout r=root();homeRoot=r;
-        fullScreenEditor=false;
-        homeChrome=column();r.addView(homeChrome,new LinearLayout.LayoutParams(-1,-2));
+        homeChrome=column();
         LinearLayout header=row();
         TextView brand=text("MyNote",16,true);header.addView(brand,wrap());
-        statusView=text("",10,false);statusView.setTextColor(MUTED);statusView.setSingleLine(true);statusView.setEllipsize(TextUtils.TruncateAt.END);pad(statusView,6,0);header.addView(statusView,weight());
-        Button app=button("App",null);app.setOnClickListener(v->showMenu(app));header.addView(app,wrap());
-        deviceLabel=text(api.deviceName(),12,false);pad(deviceLabel,8,5);deviceLabel.setMinHeight(dp(TOUCH_TARGET));deviceLabel.setGravity(Gravity.CENTER);deviceLabel.setTextColor(NAVY);deviceLabel.setOnClickListener(v->renameDevice());header.addView(deviceLabel,wrap());
-        Button signOut=button("Sign out",()->new AlertDialog.Builder(this).setMessage("Sign out? Unsynced notes stay on this device.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(a,b)->{api.clearSession();showLogin();}).show());header.addView(signOut,wrap());
-        homeChrome.addView(header,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
+        statusView=text("",10,false);homeStatusView=statusView;statusView.setTextColor(MUTED);statusView.setSingleLine(true);statusView.setEllipsize(TextUtils.TruncateAt.END);pad(statusView,6,0);header.addView(statusView,weight());
+        Button app=compactButton("App",null);app.setBackground(surface(BG,0,6));app.setOnClickListener(v->showMenu(app));header.addView(app,new LinearLayout.LayoutParams(-2,dp(CHROME_HEIGHT)));
+        deviceLabel=text(api.deviceName(),12,false);pad(deviceLabel,8,0);deviceLabel.setMinHeight(dp(CHROME_HEIGHT));deviceLabel.setGravity(Gravity.CENTER);deviceLabel.setTextColor(NAVY);deviceLabel.setOnClickListener(v->renameDevice());header.addView(deviceLabel,wrap());
+        Button signOut=compactButton("Sign out",()->new AlertDialog.Builder(this).setMessage("Sign out? Unsynced notes stay on this device.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(a,b)->{api.clearSession();showLogin();}).show());signOut.setBackground(surface(BG,0,6));header.addView(signOut,new LinearLayout.LayoutParams(-2,dp(CHROME_HEIGHT)));
+        homeChrome.addView(header,new LinearLayout.LayoutParams(-1,dp(CHROME_HEIGHT)));
         LinearLayout catHeader=row();TextView catLabel=text("CATEGORIES",11,true);catLabel.setTextColor(MUTED);catHeader.addView(catLabel,weight());
         addIcon(catHeader,R.drawable.ic_rename,"Rename category",INK,this::renameCategory);
         addIcon(catHeader,R.drawable.ic_delete,"Delete category",INK,this::deleteCategory);
-        homeChrome.addView(catHeader,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
+        homeChrome.addView(catHeader,new LinearLayout.LayoutParams(-1,dp(CHROME_HEIGHT)));
         HorizontalScrollView strip=new HorizontalScrollView(this);strip.setHorizontalScrollBarEnabled(false);categoryNav=row();
-        strip.addView(categoryNav);homeChrome.addView(strip,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
+        strip.addView(categoryNav);homeChrome.addView(strip,new LinearLayout.LayoutParams(-1,dp(CHROME_HEIGHT)));
         LinearLayout tabs=row();
         currentCount=text("",13,false);archiveCount=text("",13,false);
-        for(TextView t:new TextView[]{currentCount,archiveCount}){pad(t,9,0);t.setGravity(Gravity.CENTER);tabs.addView(t,new LinearLayout.LayoutParams(-2,dp(TOUCH_TARGET)));}
+        for(TextView t:new TextView[]{currentCount,archiveCount}){pad(t,9,0);t.setGravity(Gravity.CENTER);tabs.addView(t,new LinearLayout.LayoutParams(-2,dp(CHROME_HEIGHT)));}
         currentCount.setOnClickListener(v->{archived=false;showHome();});
         archiveCount.setOnClickListener(v->{archived=true;showHome();});
         // A plain View measured with WRAP_CONTENT consumes the entire available height.
@@ -314,19 +322,24 @@ public final class MainActivity extends Activity {
                 keyboard.hideSoftInputFromWindow(filter.getWindowToken(), 0);
             }
         });
-        tabs.addView(searchButton, new LinearLayout.LayoutParams(dp(TOUCH_TARGET), dp(TOUCH_TARGET)));
-        homeChrome.addView(tabs, new LinearLayout.LayoutParams(-1, dp(TOUCH_TARGET)));
+        tabs.addView(searchButton, new LinearLayout.LayoutParams(dp(CHROME_HEIGHT), dp(CHROME_HEIGHT)));
+        homeChrome.addView(tabs, new LinearLayout.LayoutParams(-1, dp(CHROME_HEIGHT)));
         homeChrome.addView(filter, new LinearLayout.LayoutParams(-1, dp(40)));
 
-        newNoteButton = button("New note", this::startNewNote);
+        newNoteButton = compactButton("New note", this::startNewNote);
         newNoteButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         newNoteButton.setTextColor(NAVY);
         newNoteButton.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_add, 0, 0, 0);
         newNoteButton.setCompoundDrawablePadding(dp(4));
         newNoteButton.setCompoundDrawableTintList(ColorStateList.valueOf(NAVY));
-        r.addView(newNoteButton, new LinearLayout.LayoutParams(-1, dp(TOUCH_TARGET)));
-        newHost=column();r.addView(newHost,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout composer=column();
+        composer.addView(newNoteButton, new LinearLayout.LayoutParams(-1, dp(NEW_NOTE_HEIGHT)));
+        newHost=column();composer.addView(newHost,new LinearLayout.LayoutParams(-1,-2));
         listView=new ListView(this);listView.setDivider(new android.graphics.drawable.ColorDrawable(BG));listView.setDividerHeight(dp(4));listView.setCacheColorHint(Color.TRANSPARENT);listView.setItemsCanFocus(true);
+        // Both headers are ordinary scrolling rows, never fixed above the list.
+        listView.addHeaderView(homeChrome,null,false);
+        listView.addHeaderView(composer,null,false);
+        listView.setHeaderDividersEnabled(false);
         listAdapter=new BaseAdapter() {
             @Override public int getCount(){return list.size();}
             @Override public Object getItem(int position){return list.get(position);}
@@ -410,7 +423,7 @@ public final class MainActivity extends Activity {
                 return cell;
             }
         };
-        listView.setBackgroundColor(BG);listView.setAdapter(listAdapter);listView.setOnItemClickListener((p,v,pos,id)->showEditor(list.get(pos)));listView.setOnItemLongClickListener((p,v,pos,id)->{noteActions(list.get(pos));return true;});
+        listView.setBackgroundColor(BG);listView.setAdapter(listAdapter);listView.setOnItemClickListener((p,v,pos,id)->{int i=pos-HEADER_COUNT;if(i>=0&&i<list.size())showEditor(list.get(i));});listView.setOnItemLongClickListener((p,v,pos,id)->{int i=pos-HEADER_COUNT;if(i<0||i>=list.size())return false;noteActions(list.get(i));return true;});
         r.addView(listView,weightHeight());
         filter.addTextChangedListener(new TextWatcher(){
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -438,6 +451,26 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private final class NoteEditText extends EditText {
+        private float lastY;
+        NoteEditText(Context context){super(context);setVerticalScrollBarEnabled(true);}
+        @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){
+            int action=e.getActionMasked();
+            float dy=lastY-e.getY();
+            if(action==android.view.MotionEvent.ACTION_DOWN)lastY=e.getY();
+            boolean handled=super.dispatchTouchEvent(e);
+            if(getParent()==null)return handled;
+            if(action==android.view.MotionEvent.ACTION_MOVE&&Math.abs(dy)>1){
+                getParent().requestDisallowInterceptTouchEvent(canScrollVertically(dy>0?1:-1));lastY=e.getY();
+            }else if(action==android.view.MotionEvent.ACTION_DOWN){
+                getParent().requestDisallowInterceptTouchEvent(canScrollVertically(1)||canScrollVertically(-1));
+            }else if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL){
+                getParent().requestDisallowInterceptTouchEvent(false);
+            }
+            return handled;
+        }
+    }
+
     private void startNewNote() {
         if (activeNote != null) finishEditing();
         if (archived) {
@@ -457,8 +490,8 @@ public final class MainActivity extends Activity {
         archiveCount.setBackground(surface(archived?TINT:BG,archived?LINE:0,8));archiveCount.setTextColor(archived?NAVY:INK);
         int x=((HorizontalScrollView)categoryNav.getParent()).getScrollX();categoryNav.removeAllViews();
         for(LocalDb.Category c:db.categories()){
-            Button chip=button(c.name+"  "+db.currentCount(c.id),()->{category=c.id;showHome();});boolean selected=category.equals(c.id);chip.setBackground(surface(selected?TINT:PAPER,selected?NAVY:LINE,8));chip.setTextColor(selected?NAVY:INK);
-            LinearLayout.LayoutParams p=wrap();p.rightMargin=dp(5);categoryNav.addView(chip,p);
+            Button chip=compactButton(c.name+"  "+db.currentCount(c.id),()->{category=c.id;showHome();});boolean selected=category.equals(c.id);chip.setBackground(surface(selected?TINT:PAPER,selected?NAVY:LINE,8));chip.setTextColor(selected?NAVY:INK);
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,dp(CHROME_HEIGHT));p.rightMargin=dp(5);categoryNav.addView(chip,p);
         }
         addIcon(categoryNav,R.drawable.ic_add,"Add category",INK,this::addCategory);
         categoryNav.post(()->((HorizontalScrollView)categoryNav.getParent()).scrollTo(x,0));
@@ -489,10 +522,9 @@ public final class MainActivity extends Activity {
             activeNote=n;
         }else activeNote=existing;
         editorReadOnly=!activeNote.originDeviceId.equals(api.deviceId());
-        fullScreenEditor=inlineEditor&&!editorReadOnly;
         lastSavedText=activeNote.content;
         LinearLayout r=inlineEditor?column():root();
-        if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;if(!fullScreenEditor)r.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));}
+        if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;if(existing!=null)r.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));}
         LinearLayout heading=row();
         TextView title=text(existing==null?"New note":compactDates(activeNote),11,false);
         title.setGravity(Gravity.CENTER_VERTICAL);title.setTextColor(NAVY);heading.addView(title,weight());
@@ -526,13 +558,15 @@ public final class MainActivity extends Activity {
             read.setAutoLinkMask(Linkify.WEB_URLS);read.setLinksClickable(true);read.setTextIsSelectable(true);read.setLinkTextColor(NAVY);
             pad(read,7,12);sc.addView(read);r.addView(sc,inlineEditor?new LinearLayout.LayoutParams(-1,dp(180)):weightHeight());
         } else {
-            noteInput=new EditText(this);
+            noteInput=new NoteEditText(this);
             noteInput.setGravity(Gravity.TOP|Gravity.START);
             noteInput.setTextSize(16);noteInput.setTextColor(INK);noteInput.setHintTextColor(MUTED);noteInput.setBackgroundColor(PAPER);pad(noteInput,3,8);
             noteInput.setHint("Type here…");
             noteInput.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             noteInput.setText(activeNote.content);noteInput.setSelection(noteInput.length());
-            r.addView(noteInput,weightHeight());
+            // An inline editor is a scrollable list row, so it must have a finite
+            // height. The outer list remains free to move above and below it.
+            r.addView(noteInput,inlineEditor?new LinearLayout.LayoutParams(-1,dp(220)):weightHeight());
             noteInput.addTextChangedListener(new TextWatcher(){
                 @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 @Override public void onTextChanged(CharSequence s,int start,int before,int count){scheduleSave();}
@@ -551,34 +585,34 @@ public final class MainActivity extends Activity {
             });
             addIcon(bottom,R.drawable.ic_delete,"Delete note",DANGER,()->confirmDelete(activeNote));
         }
-        Button close=button("Close",this::closeEditor);close.setTextColor(NAVY);close.setBackground(surface(TINT,NAVY,8));
+        Button close=compactButton("Close",this::closeEditor);close.setTextColor(NAVY);close.setBackground(surface(TINT,NAVY,8));
         if (existing != null) {
             close.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_collapse, 0, 0, 0);
             close.setCompoundDrawablePadding(dp(4));
             close.setCompoundDrawableTintList(ColorStateList.valueOf(NAVY));
         }
-        bottom.addView(close,wrap());
-        r.addView(bottom,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
+        bottom.addView(close,new LinearLayout.LayoutParams(-2,dp(CHROME_HEIGHT)));
+        r.addView(bottom,new LinearLayout.LayoutParams(-1,dp(CHROME_HEIGHT)));
         statusView=editorStatus;
         if(inlineEditor){
-            if(fullScreenEditor){
-                // Keep the home screen attached but let the editor occupy its entire viewport.
+            if(existing==null){
                 inlineId=null;
-                homeChrome.setVisibility(View.GONE);
                 newNoteButton.setVisibility(View.GONE);
-                listView.setVisibility(View.GONE);
-                newHost.setLayoutParams(weightHeight());
-                newHost.addView(r,fill());
+                newHost.addView(r,new LinearLayout.LayoutParams(-1,-2));
+                listView.setSelectionFromTop(1,0);
             }else {
                 inlineId=existing.id;
                 listAdapter.notifyDataSetChanged();
-                for(int i=0;i<list.size();i++)if(list.get(i).id.equals(existing.id)){listView.setSelection(i);break;}
+                for(int i=0;i<list.size();i++)if(list.get(i).id.equals(existing.id)){listView.setSelectionFromTop(i+HEADER_COUNT,0);break;}
             }
         }
         if(!editorReadOnly&&noteInput!=null){
             final EditText input=noteInput;
-            input.requestFocus();
-            input.postDelayed(()->{if(noteInput==input&&input.hasFocus())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);},140);
+            input.post(()->{
+                if(noteInput!=input)return;
+                input.requestFocus();
+                input.postDelayed(()->{if(noteInput==input&&input.hasFocus())((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);},140);
+            });
         }
     }
 
@@ -615,9 +649,7 @@ public final class MainActivity extends Activity {
         saveEditor(true);
         activeNote=null;noteInput=null;categorySpinner=null;
         editorReadOnly=false;inlineId=null;editorPanel=null;
-        fullScreenEditor=false;
-        if(homeChrome!=null)homeChrome.setVisibility(View.VISIBLE);
-        if(listView!=null)listView.setVisibility(View.VISIBLE);
+        if(homeShowing&&homeStatusView!=null)statusView=homeStatusView;
         if(newHost!=null){newHost.removeAllViews();newHost.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));}
         if(newNoteButton!=null)newNoteButton.setVisibility(View.VISIBLE);
     }
