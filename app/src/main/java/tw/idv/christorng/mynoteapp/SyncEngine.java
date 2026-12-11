@@ -11,17 +11,18 @@ final class SyncEngine {
     void run() throws Exception {
         for (LocalDb.Note note:db.dirtyNotes()) {
             if (note.content.trim().isEmpty()) continue;
-            api.request("/note", "PUT", note.json());
-            db.clearDirty(note.id, note.revision);
+            JSONObject accepted=api.request("/note-v2", "PUT", note.json());
+            db.acknowledge(note,accepted);
         }
         for (LocalDb.Note note:db.pendingArchives()) {
             JSONObject req=new JSONObject().put("id",note.id).put("archived",note.archivedAt!=null);
-            api.request("/archive", "PATCH", req);
+            try { api.request("/archive", "PATCH", req); }
+            catch(ApiClient.ApiException e){if(e.code!=404)throw e;}
             db.clearArchive(note.id,note.archivedAt!=null);
         }
-        for (String id:db.pendingDeletes()) {
-            api.request("/note", "DELETE", new JSONObject().put("id",id));
-            db.clearDelete(id);
+        for (JSONObject deletion:db.pendingDeletes()) {
+            api.request("/note-v2", "DELETE", deletion);
+            db.clearDelete(deletion.getString("id"));
         }
         JSONObject remote=api.request("/state?version="+api.remoteVersion(),"GET",null);
         if (!remote.optBoolean("unchanged",false)) {

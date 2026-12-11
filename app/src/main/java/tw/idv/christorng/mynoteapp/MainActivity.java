@@ -82,10 +82,11 @@ public final class MainActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final AtomicBoolean syncing=new AtomicBoolean(false);
+    private final AtomicBoolean syncAgain=new AtomicBoolean(false);
     private LocalDb db;
     private ApiClient api;
     private SyncEngine sync;
-    private boolean quickRequested, archived, homeShowing, editorReadOnly;
+    private boolean quickRequested, archived, homeShowing;
     private String category="inbox", search="", lastSavedText="";
     private LocalDb.Note activeNote;
     private long sessionEditTime;
@@ -137,7 +138,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         foreground=false;ui.removeCallbacks(poll);
-        if(!editorReadOnly) saveEditor(true);
+        saveEditor(true);
         super.onPause();
     }
     @Override protected void onDestroy() {
@@ -351,15 +352,14 @@ public final class MainActivity extends Activity {
                 if(getItemViewType(position)==1&&editorPanel!=null)return editorPanel;
                 LinearLayout cell;
                 TextView title, excerpt, device, dates;
-                ImageView lock;
                 ImageButton copy, archive, delete;
                 if (convertView instanceof LinearLayout && convertView.getTag() instanceof View[]) {
                     cell = (LinearLayout) convertView;
                     View[] views = (View[]) cell.getTag();
                     title = (TextView) views[0]; excerpt = (TextView) views[1];
                     device = (TextView) views[2]; dates = (TextView) views[3];
-                    lock = (ImageView) views[4]; copy = (ImageButton) views[5];
-                    archive = (ImageButton) views[6]; delete = (ImageButton) views[7];
+                    copy = (ImageButton) views[4];
+                    archive = (ImageButton) views[5]; delete = (ImageButton) views[6];
                 } else {
                     cell = column();
                     cell.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, -2));
@@ -397,11 +397,6 @@ public final class MainActivity extends Activity {
                     LinearLayout.LayoutParams datesParams = weight();
                     datesParams.leftMargin = dp(4);
                     footer.addView(dates, datesParams);
-                    lock = new ImageView(MainActivity.this);
-                    lock.setImageResource(R.drawable.ic_lock);
-                    lock.setColorFilter(MUTED);
-                    lock.setContentDescription("Read only");
-                    footer.addView(lock, new LinearLayout.LayoutParams(dp(16), dp(16)));
 
                     copy = iconButton(R.drawable.ic_copy, "Copy entire note", INK, null);
                     archive = iconButton(R.drawable.ic_archive, "Archive note", INK, null);
@@ -410,13 +405,13 @@ public final class MainActivity extends Activity {
                         footer.addView(action, new LinearLayout.LayoutParams(dp(TOUCH_TARGET), dp(TOUCH_TARGET)));
                     }
                     cell.addView(footer);
-                    cell.setTag(new View[]{title, excerpt, device, dates, lock, copy, archive, delete});
+                    cell.setTag(new View[]{title, excerpt, device, dates, copy, archive, delete});
                 }
                 String[] parts=n.content.split("\\r?\\n",2);String extra=parts.length>1?parts[1].replaceAll("[\\r\\n]+"," ").trim():"";
                 title.setMaxLines(extra.isEmpty()?2:1);title.setText(parts[0]);Linkify.addLinks(title,Linkify.WEB_URLS);title.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                 excerpt.setMaxLines(1);excerpt.setText(extra);excerpt.setVisibility(extra.isEmpty()?View.GONE:View.VISIBLE);Linkify.addLinks(excerpt,Linkify.WEB_URLS);excerpt.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                 for(TextView t:new TextView[]{title,excerpt}){t.setFocusable(false);t.setOnClickListener(v->showEditor(n));}
-                boolean owned=n.originDeviceId.equals(api.deviceId());device.setText(n.originDeviceName);dates.setText(compactDates(n));lock.setVisibility(owned?View.GONE:View.VISIBLE);delete.setVisibility(View.VISIBLE);
+                device.setText(n.originDeviceName);dates.setText(compactDates(n));delete.setVisibility(View.VISIBLE);
                 copy.setOnClickListener(v->copy(n.content));setArchiveIcon(archive,n.archivedAt!=null);
                 archive.setOnClickListener(v->{if(activeNote!=null)finishEditing();db.archive(n.id,n.archivedAt==null);requestSync();refreshList();});
                 delete.setOnClickListener(v->confirmDelete(n));cell.setOnClickListener(v->showEditor(n));
@@ -510,6 +505,7 @@ public final class MainActivity extends Activity {
 
     private void showEditor(LocalDb.Note existing) {
         if(activeNote!=null)finishEditing();
+        if(existing!=null){LocalDb.Note latest=db.find(existing.id);if(latest!=null)existing=latest;}
         inlineEditor=homeShowing&&!quickRequested;
         if(inlineEditor){rememberScroll();newHost.removeAllViews();}
         homeShowing=inlineEditor;
@@ -521,7 +517,6 @@ public final class MainActivity extends Activity {
             n.createdAt=sessionEditTime;n.updatedAt=sessionEditTime;n.revision=0;
             activeNote=n;
         }else activeNote=existing;
-        editorReadOnly=!activeNote.originDeviceId.equals(api.deviceId());
         lastSavedText=activeNote.content;
         LinearLayout r=inlineEditor?column():root();
         if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;if(existing!=null)r.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));}
@@ -534,7 +529,7 @@ public final class MainActivity extends Activity {
         }
         r.addView(heading);
         List<LocalDb.Category> cats=db.categories();
-        if(existing != null && !editorReadOnly) {
+        if(existing != null) {
             categorySpinner=new Spinner(this);
             ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item);
             int selected=0;
@@ -548,16 +543,8 @@ public final class MainActivity extends Activity {
                 @Override public void onNothingSelected(AdapterView<?> p){}
             });
             r.addView(categorySpinner,new LinearLayout.LayoutParams(-1,-2));
-        } else if (editorReadOnly) {
-            TextView readOnlyLabel=text("Read only · "+activeNote.originDeviceName,11,false);
-            pad(readOnlyLabel,1,12);r.addView(readOnlyLabel);
         }
-        if(editorReadOnly) {
-            ScrollView sc=new NoteScrollView(this);
-            TextView read=text(activeNote.content,17,false);
-            read.setAutoLinkMask(Linkify.WEB_URLS);read.setLinksClickable(true);read.setTextIsSelectable(true);read.setLinkTextColor(NAVY);
-            pad(read,7,12);sc.addView(read);r.addView(sc,inlineEditor?new LinearLayout.LayoutParams(-1,dp(180)):weightHeight());
-        } else {
+        {
             noteInput=new NoteEditText(this);
             noteInput.setGravity(Gravity.TOP|Gravity.START);
             noteInput.setTextSize(16);noteInput.setTextColor(INK);noteInput.setHintTextColor(MUTED);noteInput.setBackgroundColor(PAPER);pad(noteInput,3,8);
@@ -606,7 +593,7 @@ public final class MainActivity extends Activity {
                 for(int i=0;i<list.size();i++)if(list.get(i).id.equals(existing.id)){listView.setSelectionFromTop(i+HEADER_COUNT,0);break;}
             }
         }
-        if(!editorReadOnly&&noteInput!=null){
+        if(noteInput!=null){
             final EditText input=noteInput;
             input.post(()->{
                 if(noteInput!=input)return;
@@ -622,7 +609,7 @@ public final class MainActivity extends Activity {
         ui.postDelayed(saveJob,550);
     }
     private void saveEditor(boolean closing) {
-        if(activeNote==null || editorReadOnly || noteInput==null)return;
+        if(activeNote==null || noteInput==null)return;
         if(saveJob!=null){ui.removeCallbacks(saveJob);saveJob=null;}
         String content=noteInput.getText().toString();
         String selectedCategory=activeNote.categoryId;
@@ -633,14 +620,11 @@ public final class MainActivity extends Activity {
         }
         if(content.equals(lastSavedText) && selectedCategory.equals(activeNote.categoryId))return;
         if(content.trim().isEmpty()) {
-            if(closing && activeNote.revision>0){db.remove(activeNote.id);requestSync();}
+            if(closing && activeNote.revision>0){db.remove(activeNote);requestSync();}
             return;
         }
-        activeNote.categoryId=selectedCategory;
-        activeNote.content=content;
-        activeNote.revision=Math.max(0,activeNote.revision)+1;
-        activeNote.updatedAt=(activeNote.revision==1||sessionEditTime==activeNote.createdAt)?activeNote.createdAt:sessionEditTime;
-        db.save(activeNote);
+        long updatedAt=(activeNote.revision==0||sessionEditTime==activeNote.createdAt)?activeNote.createdAt:sessionEditTime;
+        db.saveEdit(activeNote,content,selectedCategory,updatedAt);
         lastSavedText=content;
         message("已儲存本機 · 待同步");
         requestSync();
@@ -648,16 +632,13 @@ public final class MainActivity extends Activity {
     private void finishEditing() {
         saveEditor(true);
         activeNote=null;noteInput=null;categorySpinner=null;
-        editorReadOnly=false;inlineId=null;editorPanel=null;
+        inlineId=null;editorPanel=null;
         if(homeShowing&&homeStatusView!=null)statusView=homeStatusView;
         if(newHost!=null){newHost.removeAllViews();newHost.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));}
         if(newNoteButton!=null)newNoteButton.setVisibility(View.VISIBLE);
     }
     private void noteActions(LocalDb.Note note) {
-        boolean owned=note.originDeviceId.equals(api.deviceId());
-        String[] actions=owned
-                ?new String[]{"複製全部","開啟筆記",note.archivedAt==null?"封存":"還原","刪除"}
-                :new String[]{"複製全部","開啟筆記",note.archivedAt==null?"封存":"還原","刪除"};
+        String[] actions=new String[]{"複製全部","開啟筆記",note.archivedAt==null?"封存":"還原","刪除"};
         new AlertDialog.Builder(this).setTitle("筆記操作").setItems(actions,(dialog,which)->{
             if(which==0)copy(note.content);
             if(which==1)showEditor(note);
@@ -671,7 +652,7 @@ public final class MainActivity extends Activity {
                 .setMessage("刪除將同步至所有裝置，無法復原。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("刪除",(dialog,which)->{
-                    finishEditing();db.remove(note.id);requestSync();showHome();
+                    finishEditing();db.remove(note);requestSync();showHome();
                 }).show();
     }
     private void copy(String contents) {
@@ -767,7 +748,8 @@ public final class MainActivity extends Activity {
     }
 
     private void requestSync() {
-        if(!api.hasSession()||!syncing.compareAndSet(false,true))return;
+        if(!api.hasSession())return;
+        if(!syncing.compareAndSet(false,true)){syncAgain.set(true);return;}
         io.execute(()->{
             String error=null;
             try {sync.run();}
@@ -779,8 +761,23 @@ public final class MainActivity extends Activity {
             String result=error;
             runOnUiThread(()->{
                 if(homeShowing&&activeNote==null)refreshList();
+                else if(activeNote!=null&&noteInput!=null&&saveJob==null&&noteInput.getText().toString().equals(lastSavedText)){
+                    LocalDb.Note accepted=db.find(activeNote.id);
+                    if(accepted!=null&&!accepted.dirty){
+                        activeNote=accepted;lastSavedText=accepted.content;
+                        if(!noteInput.getText().toString().equals(accepted.content)){
+                            int cursor=Math.max(0,noteInput.getSelectionStart());
+                            noteInput.setText(accepted.content);noteInput.setSelection(Math.min(cursor,noteInput.length()));
+                        }
+                        if(categorySpinner!=null){
+                            List<LocalDb.Category> cats=db.categories();
+                            for(int i=0;i<cats.size();i++)if(cats.get(i).id.equals(accepted.categoryId)){categorySpinner.setSelection(i);break;}
+                        }
+                    }
+                }
                 if(result!=null)message(result);
                 else message("Synced");
+                if(syncAgain.getAndSet(false))requestSync();
             });
         });
     }
