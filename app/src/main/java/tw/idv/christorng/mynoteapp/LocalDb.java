@@ -16,6 +16,8 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
+import java.util.Objects;
 
 /** SQLite is the source of truth while offline. A pending flag survives process termination. */
 final class LocalDb extends SQLiteOpenHelper {
@@ -25,12 +27,21 @@ final class LocalDb extends SQLiteOpenHelper {
         Long archivedAt;
         int revision;
         boolean dirty, archivePending;
+        String baseContent, baseCategoryId, chainId, operationId;
+        long editAt;
+
+        String op() { return operationId == null ? "legacy-"+id+"-"+revision : operationId; }
 
         JSONObject json() throws Exception {
             JSONObject value = new JSONObject().put("id", id).put("categoryId", categoryId)
                     .put("content", content).put("createdAt", createdAt).put("updatedAt", updatedAt)
                     .put("revision", revision);
             value.put("archivedAt", archivedAt == null ? JSONObject.NULL : archivedAt);
+            value.put("baseContent", baseContent == null ? JSONObject.NULL : baseContent);
+            value.put("baseCategoryId", baseCategoryId == null ? JSONObject.NULL : baseCategoryId);
+            value.put("chainId", chainId == null ? op() : chainId);
+            value.put("operationId", op());
+            value.put("editAt", editAt == 0 ? updatedAt : editAt);
             return value;
         }
         static Note remote(JSONObject object) {
@@ -52,16 +63,25 @@ final class LocalDb extends SQLiteOpenHelper {
         Category(String id, String name) { this.id=id; this.name=name; }
     }
 
-    LocalDb(Context context) { super(context.getApplicationContext(), "mynote-native.db", null, 1); }
+    LocalDb(Context context) { super(context.getApplicationContext(), "mynote-native.db", null, 2); }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, content TEXT NOT NULL, origin_device_id TEXT NOT NULL, origin_device_name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, archived_at INTEGER, revision INTEGER NOT NULL, dirty INTEGER NOT NULL DEFAULT 0, archive_pending INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, content TEXT NOT NULL, origin_device_id TEXT NOT NULL, origin_device_name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, archived_at INTEGER, revision INTEGER NOT NULL, dirty INTEGER NOT NULL DEFAULT 0, archive_pending INTEGER NOT NULL DEFAULT 0, base_content TEXT, base_category_id TEXT, chain_id TEXT, operation_id TEXT, edit_at INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE INDEX notes_category ON notes(category_id,updated_at DESC)");
         db.execSQL("CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, pos INTEGER NOT NULL)");
         db.execSQL("INSERT INTO categories (id,name,pos) VALUES ('inbox','Inbox',0)");
-        db.execSQL("CREATE TABLE tombstones (id TEXT PRIMARY KEY)");
+        db.execSQL("CREATE TABLE tombstones (id TEXT PRIMARY KEY, payload TEXT)");
     }
-    @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) { }
+    @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
+        if(oldVersion<2){
+            db.execSQL("ALTER TABLE notes ADD COLUMN base_content TEXT");
+            db.execSQL("ALTER TABLE notes ADD COLUMN base_category_id TEXT");
+            db.execSQL("ALTER TABLE notes ADD COLUMN chain_id TEXT");
+            db.execSQL("ALTER TABLE notes ADD COLUMN operation_id TEXT");
+            db.execSQL("ALTER TABLE notes ADD COLUMN edit_at INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE tombstones ADD COLUMN payload TEXT");
+        }
+    }
 
     private Note map(Cursor c) {
         Note n = new Note();
@@ -70,9 +90,10 @@ final class LocalDb extends SQLiteOpenHelper {
         n.createdAt=c.getLong(5); n.updatedAt=c.getLong(6);
         n.archivedAt=c.isNull(7)?null:c.getLong(7);
         n.revision=c.getInt(8); n.dirty=c.getInt(9)!=0; n.archivePending=c.getInt(10)!=0;
+        n.baseContent=c.getString(11);n.baseCategoryId=c.getString(12);n.chainId=c.getString(13);n.operationId=c.getString(14);n.editAt=c.getLong(15);
         return n;
     }
-    private static final String FIELDS="id,category_id,content,origin_device_id,origin_device_name,created_at,updated_at,archived_at,revision,dirty,archive_pending";
+    private static final String FIELDS="id,category_id,content,origin_device_id,origin_device_name,created_at,updated_at,archived_at,revision,dirty,archive_pending,base_content,base_category_id,chain_id,operation_id,edit_at";
 
     synchronized Note find(String id) {
         try (Cursor c=getReadableDatabase().rawQuery("SELECT "+FIELDS+" FROM notes WHERE id=?",new String[]{id})) {
@@ -119,12 +140,15 @@ final class LocalDb extends SQLiteOpenHelper {
         }
         return notes;
     }
-    synchronized List<String> pendingDeletes() {
-        List<String> ids=new ArrayList<>();
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT id FROM tombstones",null)) {
-            while(c.moveToNext()) ids.add(c.getString(0));
+    synchronized List<JSONObject> pendingDeletes() throws Exception {
+        List<JSONObject> items=new ArrayList<>();
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,payload FROM tombstones",null)) {
+            while(c.moveToNext()){
+                String id=c.getString(0);
+                items.add(c.isNull(1)?new JSONObject().put("id",id).put("operationId","legacy-delete-"+id).put("revision",1):new JSONObject(c.getString(1)));
+            }
         }
-        return ids;
+        return items;
     }
 
     private ContentValues values(Note n) {
@@ -134,10 +158,30 @@ final class LocalDb extends SQLiteOpenHelper {
         v.put("created_at",n.createdAt);v.put("updated_at",n.updatedAt);
         if(n.archivedAt==null)v.putNull("archived_at");else v.put("archived_at",n.archivedAt);
         v.put("revision",n.revision);v.put("dirty",n.dirty?1:0);v.put("archive_pending",n.archivePending?1:0);
+        v.put("base_content",n.baseContent);v.put("base_category_id",n.baseCategoryId);v.put("chain_id",n.chainId);v.put("operation_id",n.operationId);v.put("edit_at",n.editAt);
         return v;
     }
-    synchronized void save(Note n) {
-        n.dirty=true;
+    synchronized void saveEdit(Note n,String content,String category,long updatedAt) {
+        Note current=find(n.id);
+        // The editor may still show the submitted text after a merged acknowledgement.
+        // Use what was actually visible as the common ancestor, not unseen server text.
+        if(current!=null&&current.dirty&&Objects.equals(current.op(),n.op())){
+            n.baseContent=current.baseContent;
+            n.baseCategoryId=current.baseCategoryId;
+            n.chainId=current.chainId==null?current.op():current.chainId;
+        }else{
+            n.baseContent=n.revision==0?null:n.content;
+            n.baseCategoryId=n.revision==0?null:n.categoryId;
+            n.chainId=UUID.randomUUID().toString();
+        }
+        n.operationId=UUID.randomUUID().toString();
+        n.editAt=System.currentTimeMillis();
+        n.revision=Math.max(n.revision,current==null?0:current.revision)+1;
+        n.content=content;n.categoryId=category;n.updatedAt=updatedAt;n.dirty=true;
+        if(current!=null){
+            n.archivedAt=current.archivedAt;n.archivePending=current.archivePending;
+            n.originDeviceName=current.originDeviceName;
+        }
         getWritableDatabase().insertWithOnConflict("notes",null,values(n),SQLiteDatabase.CONFLICT_REPLACE);
     }
     synchronized void archive(String id,boolean archived) {
@@ -146,18 +190,46 @@ final class LocalDb extends SQLiteOpenHelper {
         v.put("archive_pending",1);
         getWritableDatabase().update("notes",v,"id=?",new String[]{id});
     }
-    synchronized void remove(String id) {
+    synchronized void remove(Note viewed) {
+        String id=viewed.id;
+        Note current=find(id);
+        String base=viewed.revision==0?null:viewed.content,category=viewed.revision==0?null:viewed.categoryId;
+        String chain=UUID.randomUUID().toString();
+        int sequence=Math.max(viewed.revision,current==null?0:current.revision)+1;
+        if(current!=null&&current.dirty){
+            base=current.baseContent;category=current.baseCategoryId;
+            chain=current.chainId==null?current.op():current.chainId;
+        }
+        JSONObject payload;
+        try{
+            payload=new JSONObject().put("id",id).put("operationId",UUID.randomUUID().toString())
+                .put("chainId",chain).put("revision",sequence).put("editAt",System.currentTimeMillis())
+                .put("baseContent",base==null?JSONObject.NULL:base)
+                .put("baseCategoryId",category==null?JSONObject.NULL:category);
+        }catch(Exception e){throw new IllegalStateException(e);}
         SQLiteDatabase d=getWritableDatabase();
         d.beginTransaction();
         try {
             d.delete("notes","id=?",new String[]{id});
-            ContentValues v=new ContentValues();v.put("id",id);
+            ContentValues v=new ContentValues();v.put("id",id);v.put("payload",payload.toString());
             d.insertWithOnConflict("tombstones",null,v,SQLiteDatabase.CONFLICT_IGNORE);
             d.setTransactionSuccessful();
         } finally { d.endTransaction(); }
     }
-    synchronized void clearDirty(String id,int revision) {
-        getWritableDatabase().execSQL("UPDATE notes SET dirty=0 WHERE id=? AND revision=?",new Object[]{id,revision});
+    synchronized void acknowledge(Note sent,JSONObject response) throws Exception {
+        if(!response.has("note"))throw new IllegalStateException("Invalid sync response");
+        Note current=find(sent.id);
+        if(current==null||!current.dirty||!current.op().equals(sent.op()))return;
+        SQLiteDatabase d=getWritableDatabase();
+        if(response.isNull("note")){
+            d.delete("notes","id=?",new String[]{sent.id});
+        }else{
+            Note remote=Note.remote(response.getJSONObject("note"));
+            if(current.archivePending){
+                remote.archivedAt=current.archivedAt;remote.archivePending=true;
+            }
+            d.insertWithOnConflict("notes",null,values(remote),SQLiteDatabase.CONFLICT_REPLACE);
+        }
     }
     synchronized void clearArchive(String id,boolean archived) {
         getWritableDatabase().execSQL("UPDATE notes SET archive_pending=0 WHERE id=? AND (archived_at IS NOT NULL)=?",new Object[]{id,archived?1:0});
