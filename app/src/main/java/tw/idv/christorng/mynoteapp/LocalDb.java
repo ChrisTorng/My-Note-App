@@ -22,7 +22,7 @@ import java.util.Objects;
 /** SQLite is the source of truth while offline. A pending flag survives process termination. */
 final class LocalDb extends SQLiteOpenHelper {
     static final class Note {
-        String id, categoryId, content, originDeviceId, originDeviceName;
+        String id, categoryId, content, originDeviceId, originDeviceName, updatedDeviceId, updatedDeviceName;
         long createdAt, updatedAt;
         Long archivedAt;
         int revision;
@@ -51,6 +51,8 @@ final class LocalDb extends SQLiteOpenHelper {
             n.content = object.optString("content", "");
             n.originDeviceId = object.optString("originDeviceId", "");
             n.originDeviceName = object.optString("originDeviceName", "");
+            n.updatedDeviceId = object.isNull("updatedDeviceId") ? null : object.optString("updatedDeviceId",null);
+            n.updatedDeviceName = object.isNull("updatedDeviceName") ? null : object.optString("updatedDeviceName",null);
             n.createdAt = object.optLong("createdAt");
             n.updatedAt = object.optLong("updatedAt");
             n.archivedAt = object.isNull("archivedAt") ? null : object.optLong("archivedAt");
@@ -63,10 +65,10 @@ final class LocalDb extends SQLiteOpenHelper {
         Category(String id, String name) { this.id=id; this.name=name; }
     }
 
-    LocalDb(Context context) { super(context.getApplicationContext(), "mynote-native.db", null, 2); }
+    LocalDb(Context context) { super(context.getApplicationContext(), "mynote-native.db", null, 3); }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, content TEXT NOT NULL, origin_device_id TEXT NOT NULL, origin_device_name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, archived_at INTEGER, revision INTEGER NOT NULL, dirty INTEGER NOT NULL DEFAULT 0, archive_pending INTEGER NOT NULL DEFAULT 0, base_content TEXT, base_category_id TEXT, chain_id TEXT, operation_id TEXT, edit_at INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, content TEXT NOT NULL, origin_device_id TEXT NOT NULL, origin_device_name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, archived_at INTEGER, revision INTEGER NOT NULL, dirty INTEGER NOT NULL DEFAULT 0, archive_pending INTEGER NOT NULL DEFAULT 0, base_content TEXT, base_category_id TEXT, chain_id TEXT, operation_id TEXT, edit_at INTEGER NOT NULL DEFAULT 0, updated_device_id TEXT, updated_device_name TEXT)");
         db.execSQL("CREATE INDEX notes_category ON notes(category_id,updated_at DESC)");
         db.execSQL("CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, pos INTEGER NOT NULL)");
         db.execSQL("INSERT INTO categories (id,name,pos) VALUES ('inbox','Inbox',0)");
@@ -81,6 +83,10 @@ final class LocalDb extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE notes ADD COLUMN edit_at INTEGER NOT NULL DEFAULT 0");
             db.execSQL("ALTER TABLE tombstones ADD COLUMN payload TEXT");
         }
+        if(oldVersion<3){
+            db.execSQL("ALTER TABLE notes ADD COLUMN updated_device_id TEXT");
+            db.execSQL("ALTER TABLE notes ADD COLUMN updated_device_name TEXT");
+        }
     }
 
     private Note map(Cursor c) {
@@ -91,9 +97,10 @@ final class LocalDb extends SQLiteOpenHelper {
         n.archivedAt=c.isNull(7)?null:c.getLong(7);
         n.revision=c.getInt(8); n.dirty=c.getInt(9)!=0; n.archivePending=c.getInt(10)!=0;
         n.baseContent=c.getString(11);n.baseCategoryId=c.getString(12);n.chainId=c.getString(13);n.operationId=c.getString(14);n.editAt=c.getLong(15);
+        n.updatedDeviceId=c.getString(16);n.updatedDeviceName=c.getString(17);
         return n;
     }
-    private static final String FIELDS="id,category_id,content,origin_device_id,origin_device_name,created_at,updated_at,archived_at,revision,dirty,archive_pending,base_content,base_category_id,chain_id,operation_id,edit_at";
+    private static final String FIELDS="id,category_id,content,origin_device_id,origin_device_name,created_at,updated_at,archived_at,revision,dirty,archive_pending,base_content,base_category_id,chain_id,operation_id,edit_at,updated_device_id,updated_device_name";
 
     synchronized Note find(String id) {
         try (Cursor c=getReadableDatabase().rawQuery("SELECT "+FIELDS+" FROM notes WHERE id=?",new String[]{id})) {
@@ -109,7 +116,7 @@ final class LocalDb extends SQLiteOpenHelper {
                 Note n=map(c);
                 if(!normalized.isEmpty()) {
                     SimpleDateFormat date = new SimpleDateFormat("yyyy/MM/dd (E) HH:mm", Locale.TAIWAN);
-                    String searchable=n.content+" "+n.originDeviceName+" "+n.categoryId
+                    String searchable=n.content+" "+n.originDeviceName+" "+(n.updatedDeviceName==null?"":n.updatedDeviceName)+" "+n.categoryId
                             +" "+date.format(new Date(n.createdAt))
                             +" "+date.format(new Date(n.updatedAt));
                     if(!searchable.toLowerCase(Locale.ROOT).contains(normalized)) continue;
@@ -159,6 +166,7 @@ final class LocalDb extends SQLiteOpenHelper {
         if(n.archivedAt==null)v.putNull("archived_at");else v.put("archived_at",n.archivedAt);
         v.put("revision",n.revision);v.put("dirty",n.dirty?1:0);v.put("archive_pending",n.archivePending?1:0);
         v.put("base_content",n.baseContent);v.put("base_category_id",n.baseCategoryId);v.put("chain_id",n.chainId);v.put("operation_id",n.operationId);v.put("edit_at",n.editAt);
+        v.put("updated_device_id",n.updatedDeviceId);v.put("updated_device_name",n.updatedDeviceName);
         return v;
     }
     synchronized void saveEdit(Note n,String content,String category,long updatedAt) {

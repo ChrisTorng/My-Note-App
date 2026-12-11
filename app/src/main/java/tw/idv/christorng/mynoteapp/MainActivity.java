@@ -34,6 +34,7 @@ import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -92,7 +93,7 @@ public final class MainActivity extends Activity {
     private long sessionEditTime;
     private EditText noteInput;
     private Spinner categorySpinner;
-    private TextView statusView;
+    private TextView statusView, editorDates;
     private ListView listView;
     private List<LocalDb.Note> list=new ArrayList<>();
     private BaseAdapter listAdapter;
@@ -388,14 +389,14 @@ public final class MainActivity extends Activity {
                     device.setMaxWidth(dp(40));
                     device.setSingleLine(true);
                     device.setEllipsize(TextUtils.TruncateAt.END);
-                    footer.addView(device, wrap());
+                    device.setVisibility(View.GONE);
                     dates = text("", 10, false);
                     dates.setTextColor(MUTED);
-                    dates.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+                    dates.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                     dates.setSingleLine(true);
                     dates.setEllipsize(TextUtils.TruncateAt.END);
                     LinearLayout.LayoutParams datesParams = weight();
-                    datesParams.leftMargin = dp(4);
+                    datesParams.leftMargin = 0;
                     footer.addView(dates, datesParams);
 
                     copy = iconButton(R.drawable.ic_copy, "Copy entire note", INK, null);
@@ -411,7 +412,7 @@ public final class MainActivity extends Activity {
                 title.setMaxLines(extra.isEmpty()?2:1);title.setText(parts[0]);Linkify.addLinks(title,Linkify.WEB_URLS);title.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                 excerpt.setMaxLines(1);excerpt.setText(extra);excerpt.setVisibility(extra.isEmpty()?View.GONE:View.VISIBLE);Linkify.addLinks(excerpt,Linkify.WEB_URLS);excerpt.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                 for(TextView t:new TextView[]{title,excerpt}){t.setFocusable(false);t.setOnClickListener(v->showEditor(n));}
-                device.setText(n.originDeviceName);dates.setText(compactDates(n));delete.setVisibility(View.VISIBLE);
+                dates.setText(compactDates(n));delete.setVisibility(View.VISIBLE);
                 copy.setOnClickListener(v->copy(n.content));setArchiveIcon(archive,n.archivedAt!=null);
                 archive.setOnClickListener(v->{if(activeNote!=null)finishEditing();db.archive(n.id,n.archivedAt==null);requestSync();refreshList();});
                 delete.setOnClickListener(v->confirmDelete(n));cell.setOnClickListener(v->showEditor(n));
@@ -497,10 +498,14 @@ public final class MainActivity extends Activity {
         Date v=new Date(epoch);String day=new SimpleDateFormat("yyyy",Locale.US).format(v);String year=new SimpleDateFormat("yyyy",Locale.US).format(new Date());
         java.util.Calendar cal=java.util.Calendar.getInstance();cal.setTime(v);
         String stamp=new SimpleDateFormat(day.equals(year)?"M/d":"yyyy/M/d",Locale.US).format(v)+" "+(cal.get(java.util.Calendar.DAY_OF_WEEK)-1)+" ";
-        return (date?stamp:"")+new SimpleDateFormat("H:mm",Locale.US).format(v);
+        return (date?stamp:"")+new SimpleDateFormat("H:m",Locale.US).format(v);
     }
     private static boolean sameDay(long a,long b){return new SimpleDateFormat("yyyyMMdd",Locale.US).format(new Date(a)).equals(new SimpleDateFormat("yyyyMMdd",Locale.US).format(new Date(b)));}
-    private static String compactDates(LocalDb.Note n){return sameMinute(n.createdAt,n.updatedAt)?datePart(n.createdAt,true)+" Created":datePart(n.createdAt,true)+" C "+datePart(n.updatedAt,!sameDay(n.createdAt,n.updatedAt))+" E";}
+    private static String deviceName(String name){return name==null||name.isEmpty()?"?":name;}
+    private static String compactDates(LocalDb.Note n){
+        String created=datePart(n.createdAt,true)+" "+deviceName(n.originDeviceName);
+        return sameMinute(n.createdAt,n.updatedAt)?created:created+"; "+datePart(n.updatedAt,!sameDay(n.createdAt,n.updatedAt))+" "+deviceName(n.updatedDeviceName);
+    }
     private static String timestamp(long epoch){return datePart(epoch,true);}
 
     private void showEditor(LocalDb.Note existing) {
@@ -519,31 +524,8 @@ public final class MainActivity extends Activity {
         }else activeNote=existing;
         lastSavedText=activeNote.content;
         LinearLayout r=inlineEditor?column():root();
-        if(inlineEditor){pad(r,8,7);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;if(existing!=null)r.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));}
-        LinearLayout heading=row();
-        TextView title=text(existing==null?"New note":compactDates(activeNote),11,false);
-        title.setGravity(Gravity.CENTER_VERTICAL);title.setTextColor(NAVY);heading.addView(title,weight());
-        if (existing != null) {
-            addIcon(heading, R.drawable.ic_copy, "Copy entire note", NAVY,
-                    () -> copy(noteInput != null ? noteInput.getText().toString() : activeNote.content));
-        }
-        r.addView(heading);
-        List<LocalDb.Category> cats=db.categories();
-        if(existing != null) {
-            categorySpinner=new Spinner(this);
-            ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item);
-            int selected=0;
-            for(int i=0;i<cats.size();i++) {
-                adapter.add(cats.get(i).name);
-                if(cats.get(i).id.equals(activeNote.categoryId))selected=i;
-            }
-            categorySpinner.setAdapter(adapter);categorySpinner.setSelection(selected);
-            categorySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-                @Override public void onItemSelected(AdapterView<?> p,View view,int position,long id){scheduleSave();}
-                @Override public void onNothingSelected(AdapterView<?> p){}
-            });
-            r.addView(categorySpinner,new LinearLayout.LayoutParams(-1,-2));
-        }
+        if(inlineEditor){pad(r,8,4);r.setBackground(surface(PAPER,NAVY,9));editorPanel=r;if(existing!=null)r.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));}
+        categorySpinner=null;
         {
             noteInput=new NoteEditText(this);
             noteInput.setGravity(Gravity.TOP|Gravity.START);
@@ -553,7 +535,12 @@ public final class MainActivity extends Activity {
             noteInput.setText(activeNote.content);noteInput.setSelection(noteInput.length());
             // An inline editor is a scrollable list row, so it must have a finite
             // height. The outer list remains free to move above and below it.
-            r.addView(noteInput,inlineEditor?new LinearLayout.LayoutParams(-1,dp(220)):weightHeight());
+            FrameLayout inputFrame=new FrameLayout(this);
+            noteInput.setPadding(dp(3),dp(3),dp(32),dp(3));
+            inputFrame.addView(noteInput,new FrameLayout.LayoutParams(-1,-1));
+            ImageButton collapse=iconButton(R.drawable.ic_collapse,"Collapse note",MUTED,this::closeEditor);
+            inputFrame.addView(collapse,new FrameLayout.LayoutParams(dp(30),dp(30),Gravity.TOP|Gravity.END));
+            r.addView(inputFrame,inlineEditor?new LinearLayout.LayoutParams(-1,dp(220)):weightHeight());
             noteInput.addTextChangedListener(new TextWatcher(){
                 @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 @Override public void onTextChanged(CharSequence s,int start,int before,int count){scheduleSave();}
@@ -562,25 +549,25 @@ public final class MainActivity extends Activity {
 
         }
         LinearLayout bottom=row();
-        TextView editorStatus=text("Saved locally",10,false);editorStatus.setTextColor(MUTED);bottom.addView(editorStatus,weight());
+        editorDates=text(existing==null?"":compactDates(activeNote),10,false);
+        editorDates.setTextColor(MUTED);editorDates.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        editorDates.setSingleLine(true);editorDates.setEllipsize(TextUtils.TruncateAt.END);
+        bottom.addView(editorDates,weight());
         if(existing!=null) {
-            addIcon(bottom,existing.archivedAt==null?R.drawable.ic_archive:R.drawable.ic_restore,
-                    existing.archivedAt==null?"Archive note":"Restore note",INK,()->{
+            ImageButton copy=iconButton(R.drawable.ic_copy,"Copy entire note",INK,()->copy(noteInput.getText().toString()));
+            ImageButton archive=iconButton(R.drawable.ic_archive,"Archive note",INK,()->{
                 saveEditor(false);
                 db.archive(activeNote.id,activeNote.archivedAt==null);
                 requestSync();closeEditor();
             });
-            addIcon(bottom,R.drawable.ic_delete,"Delete note",DANGER,()->confirmDelete(activeNote));
+            setArchiveIcon(archive,existing.archivedAt!=null);
+            ImageButton delete=iconButton(R.drawable.ic_delete,"Delete note",DANGER,()->confirmDelete(activeNote));
+            for(ImageButton action:new ImageButton[]{copy,archive,delete}){
+                bottom.addView(action,new LinearLayout.LayoutParams(dp(TOUCH_TARGET),dp(TOUCH_TARGET)));
+            }
         }
-        Button close=compactButton("Close",this::closeEditor);close.setTextColor(NAVY);close.setBackground(surface(TINT,NAVY,8));
-        if (existing != null) {
-            close.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_collapse, 0, 0, 0);
-            close.setCompoundDrawablePadding(dp(4));
-            close.setCompoundDrawableTintList(ColorStateList.valueOf(NAVY));
-        }
-        bottom.addView(close,new LinearLayout.LayoutParams(-2,dp(CHROME_HEIGHT)));
-        r.addView(bottom,new LinearLayout.LayoutParams(-1,dp(CHROME_HEIGHT)));
-        statusView=editorStatus;
+        r.addView(bottom,new LinearLayout.LayoutParams(-1,dp(TOUCH_TARGET)));
+        statusView=homeShowing?homeStatusView:null;
         if(inlineEditor){
             if(existing==null){
                 inlineId=null;
@@ -624,14 +611,16 @@ public final class MainActivity extends Activity {
             return;
         }
         long updatedAt=(activeNote.revision==0||sessionEditTime==activeNote.createdAt)?activeNote.createdAt:sessionEditTime;
+        activeNote.updatedDeviceId=api.deviceId();activeNote.updatedDeviceName=api.deviceName();
         db.saveEdit(activeNote,content,selectedCategory,updatedAt);
+        if(editorDates!=null)editorDates.setText(compactDates(activeNote));
         lastSavedText=content;
         message("已儲存本機 · 待同步");
         requestSync();
     }
     private void finishEditing() {
         saveEditor(true);
-        activeNote=null;noteInput=null;categorySpinner=null;
+        activeNote=null;noteInput=null;categorySpinner=null;editorDates=null;
         inlineId=null;editorPanel=null;
         if(homeShowing&&homeStatusView!=null)statusView=homeStatusView;
         if(newHost!=null){newHost.removeAllViews();newHost.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));}
@@ -765,6 +754,7 @@ public final class MainActivity extends Activity {
                     LocalDb.Note accepted=db.find(activeNote.id);
                     if(accepted!=null&&!accepted.dirty){
                         activeNote=accepted;lastSavedText=accepted.content;
+                        if(editorDates!=null)editorDates.setText(compactDates(accepted));
                         if(!noteInput.getText().toString().equals(accepted.content)){
                             int cursor=Math.max(0,noteInput.getSelectionStart());
                             noteInput.setText(accepted.content);noteInput.setSelection(Math.min(cursor,noteInput.length()));
